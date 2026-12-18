@@ -548,6 +548,17 @@ fn disk_asli() {
 }
 
 #[test]
+fn alamat_versi_store() {
+    let (p, f, l) = (r"C:\Program Files\WindowsApps\X.SalDisk_3.2.1.0_x64__abc", "X.SalDisk_abc", r"C:\Users\budi\AppData\Local");
+    let tetap = win::stable_name(&format!(r"{p}\SalDisk.exe"), p, f, l);
+    assert_eq!(tetap.as_deref(), Some(r"C:\Users\budi\AppData\Local\Microsoft\WindowsApps\X.SalDisk_abc\SalDisk.exe"));
+    assert_eq!(win::stable_name(r"D:\Alat\SalDisk.exe", p, f, l), None, "dibuka oleh aplikasi Store lain");
+    assert_eq!(win::stable_name(&format!(r"{p}lain\SalDisk.exe"), p, f, l), None);
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(win::me(), exe.to_string_lossy(), "versi biasa memakai lokasinya sendiri");
+}
+
+#[test]
 fn riwayat_dari_nama_lama() {
     let f = Fake::new();
     let old = f.make(r"SapuDisk\riwayat-hapus.txt", 1, b"lama");

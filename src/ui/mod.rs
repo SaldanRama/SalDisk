@@ -683,9 +683,8 @@ impl App {
     }
 
     fn reopen_as_admin(&self, ctx: &egui::Context) {
-        let me = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         let args = if self.page == Page::Startup { OPEN_STARTUP } else { "" };
-        if win::launch(&me, args, true) {
+        if win::launch(&win::me(), args, true) {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
     }

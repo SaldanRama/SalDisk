@@ -111,7 +111,7 @@ pub fn unregister(task: &str) -> bool {
 /// Terapkan rencana: catat di Task Scheduler, lalu simpan. False bila Windows menolak; rencana lama tetap berlaku.
 pub fn apply(plan: &mut Plan, dir: &str) -> bool {
     if plan.on {
-        plan.program = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        plan.program = win::me();
     }
     let done = if plan.on { register(TASK, &plan.program, plan.every_days, dir) } else { unregister(TASK) };
     done && plan.save(dir)
@@ -123,7 +123,7 @@ pub fn follow() {
     let Some(local) = win::known_folder(&FOLDERID_LocalAppData) else { return };
     let dir = &format!(r"{local}\SalDisk");
     let mut p = Plan::load(dir);
-    let here = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let here = win::me();
     if p.on && (p.program != here || !registered(TASK)) {
         apply(&mut p, dir);
     }

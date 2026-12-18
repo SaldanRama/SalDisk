@@ -7,6 +7,7 @@ use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR};
 use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::Storage::Packaging::Appx::{GetCurrentPackageFamilyName, GetCurrentPackagePath};
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::Memory::{CreateFileMappingW, GetProcessHeap, HeapCompact, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY};
@@ -449,6 +450,30 @@ pub fn is_admin() -> bool {
 pub fn launch(file: &str, args: &str, as_admin: bool) -> bool {
     let verb = wide(if as_admin { "runas" } else { "open" });
     unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), wide(file).as_ptr(), wide(args).as_ptr(), null(), SW_SHOWNORMAL) as isize > 32 }
+}
+
+fn package(read: unsafe extern "system" fn(*mut u32, *mut u16) -> u32) -> Option<String> {
+    let mut n = 0u32;
+    unsafe { read(&mut n, null_mut()) };
+    let mut b = vec![0u16; n as usize];
+    (n > 1 && unsafe { read(&mut n, b.as_mut_ptr()) } == 0).then(|| String::from_utf16_lossy(&b[..n as usize - 1]))
+}
+
+/// Alamat untuk membuka SalDisk lagi. Versi Microsoft Store pindah folder tiap kali diperbarui,
+/// jadi dipakai nama tetap yang disediakan Windows.
+pub fn me() -> String {
+    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let fixed = || {
+        let local = known_folder(&FOLDERID_LocalAppData)?;
+        stable_name(&exe, &package(GetCurrentPackagePath)?, &package(GetCurrentPackageFamilyName)?, &local)
+    };
+    fixed().filter(|p| exists(p)).unwrap_or(exe)
+}
+
+/// None bila .exe ini bukan bagian dari paket itu, misalnya dibuka oleh aplikasi Store lain.
+pub fn stable_name(exe: &str, package: &str, family: &str, local: &str) -> Option<String> {
+    let inside = exe.to_lowercase().strip_prefix(&package.to_lowercase()).is_some_and(|r| r.starts_with('\\'));
+    inside.then(|| format!(r"{local}\Microsoft\WindowsApps\{family}\SalDisk.exe"))
 }
 
 pub fn message_box(text: &str) {

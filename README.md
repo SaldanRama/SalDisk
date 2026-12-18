@@ -56,7 +56,7 @@ Status "Mungkin tak terpakai" adalah dugaan dari jenis, umur, dan isi file. Peri
 
 ## Privasi
 
-SalDisk tidak memakai internet, tidak punya iklan, dan tidak mengirim data apa pun. Yang disimpan di komputer Anda hanya `%LOCALAPPDATA%\SalDisk`: riwayat hapus, pengaturan jadwal, dan daftar layanan yang Anda matikan.
+SalDisk tidak memakai internet, tidak punya iklan, dan tidak mengirim data apa pun. Yang disimpan di komputer Anda hanya `%LOCALAPPDATA%\SalDisk`: riwayat hapus, pengaturan jadwal, dan daftar layanan yang Anda matikan. Selengkapnya di [PRIVASI.md](PRIVASI.md).
 
 ## Menghapus SalDisk
 
@@ -95,6 +95,7 @@ Uji `performa_asli` membaca data halaman Performa dengan cara yang sama. `jadwal
 | `src/schedule.rs` | Pembersihan terjadwal |
 | `src/win.rs`, `src/sys.rs` | Semua pemanggilan Windows API |
 | `src/ui/` | Tampilan |
+| `paket-store/` | Bahan dan panduan untuk Microsoft Store |
 
 ## Lisensi
 

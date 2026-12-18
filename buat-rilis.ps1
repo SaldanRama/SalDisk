@@ -63,17 +63,5 @@ $notes = Join-Path $PSScriptRoot 'CATATAN-RILIS.md'
 $body = [IO.File]::ReadAllText($notes).Replace('{VERSI}', $version).Replace('{SHA256}', $hash)
 [IO.File]::WriteAllText((Join-Path $out 'CATATAN-RILIS.md'), $body, $utf8)
 Remove-Item $config
-
-# Salinan kode sumber yang siap diunggah, tanpa hasil build dan .exe.
-$src = Join-Path $PSScriptRoot 'rilis\kode-sumber'
-if (Test-Path $src) { Remove-Item $src -Recurse -Force }
-New-Item -ItemType Directory $src | Out-Null
-foreach ($n in '.cargo', '.gitignore', 'assets', 'src', 'build.rs', 'buat-rilis.ps1', 'Cargo.toml', 'Cargo.lock', 'CATATAN-RILIS.md', 'LICENSE', 'README.md') {
-    if (Test-Path $n) { Copy-Item $n $src -Recurse }
-}
-Get-ChildItem $src -Recurse -File -Filter *.exe | Remove-Item
-foreach ($f in Get-ChildItem $src -Recurse -File) {
-    if ([IO.File]::ReadAllText($f.FullName).Contains($env:USERPROFILE)) { throw "Nama folder pengguna ada di $($f.Name)" }
-}
 "Selesai: rilis\v$version"
 Get-ChildItem $out | Select-Object Name, Length

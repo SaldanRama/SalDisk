@@ -29,12 +29,10 @@ SalDisk belum punya tanda tangan digital, jadi SmartScreen bisa menampilkan "Win
 
 Anda tidak perlu mematikan antivirus. Bila antivirus memblokirnya, jangan dipaksa; laporkan lewat tab Issues.
 
-## Isi versi ini
+## Yang berubah
 
-- Pencari file besar dengan empat status: aman dihapus, mungkin tak terpakai, periksa dulu, dan dilindungi
-- Peta folder berwarna menurut jenis isi
-- Startup, Monitor beban, Copot program, Kesehatan, dan Jadwal bersih
-- Animasi yang mengikuti setelan Windows
+- Penyesuaian untuk versi Microsoft Store: jadwal dan mode administrator tetap bekerja setelah aplikasinya diperbarui
+- Kebijakan privasi
 
 ## Yang perlu diketahui
 
