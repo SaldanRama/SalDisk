@@ -1,6 +1,7 @@
 //! Daftar program terpasang, uninstaller-nya, dan folder yang tertinggal. Program dihapus oleh uninstaller
 //! miliknya sendiri; SalDisk hanya membereskan folder sisa, dan selalu lewat Recycle Bin.
 
+use crate::clean::Why;
 use crate::rules::{norm, under, Env};
 use crate::startup::{split_command, Hives};
 use crate::{clean, sys, win};
@@ -161,9 +162,9 @@ pub fn caution(p: &Program) -> Option<&'static str> {
     let shared = ["visual c++", "redistributable", "runtime", ".net", "directx", "physx", "webview2", "vulkan", "openal"];
     let driver = ["driver", "chipset", "graphics", "realtek", "synaptics", "elan ", "bluetooth", "firmware"];
     if shared.iter().any(|s| t.contains(s)) {
-        Some("Komponen ini dipakai program lain. Mencopotnya bisa membuat program atau game lain gagal dibuka.")
+        Some(t!("Komponen ini dipakai program lain. Mencopotnya bisa membuat program atau game lain gagal dibuka.", "Other programs use this component. Removing it can stop other programs or games from opening."))
     } else if driver.iter().any(|s| t.contains(s)) {
-        Some("Kemungkinan bagian dari driver. Perangkat terkait bisa berhenti berfungsi bila dicopot.")
+        Some(t!("Kemungkinan bagian dari driver. Perangkat terkait bisa berhenti berfungsi bila dicopot.", "Probably part of a driver. The related device may stop working if you remove it."))
     } else {
         None
     }
@@ -256,12 +257,17 @@ fn allowed(path: &str, others: &[Program], env: &Env) -> bool {
 
 /// Ukuran sebenarnya folder pemasangan. None bila foldernya bukan milik satu program saja.
 pub fn measured(p: &Program, others: &[Program], env: &Env) -> Option<u64> {
-    let f = p.folder.as_ref()?;
+    (!shared(p, others, env)).then(|| p.folder.as_deref().map(folder_size)).flatten()
+}
+
+/// True bila folder pemasangannya bukan milik program ini saja, atau tidak ada.
+pub fn shared(p: &Program, others: &[Program], env: &Env) -> bool {
+    let Some(f) = &p.folder else { return true };
     let here = norm(f);
     let shares = |o: &Program| o.key != p.key && o.folder.as_ref().is_some_and(|o| under(&norm(o), &here));
     let system = [&env.windows, &env.profile, &env.local, &env.roaming, &env.program_data].into_iter().chain(&env.program_dirs).chain(&env.personal);
     let too_wide = system.into_iter().any(|d| norm(d) == here || under(&norm(d), &here)) || under(&here, &norm(&env.windows));
-    (!too_wide && !others.iter().any(shares) && win::exists(f)).then(|| folder_size(f))
+    too_wide || others.iter().any(shares) || !win::exists(f)
 }
 
 fn folder_size(dir: &str) -> u64 {
@@ -278,29 +284,29 @@ fn folder_size(dir: &str) -> u64 {
 }
 
 /// Pindahkan folder sisa ke Recycle Bin. Semua syarat diperiksa ulang dari nol. Err berisi alasannya.
-pub fn recycle(l: &Leftover, p: &Program, h: &Hives, env: &Env, log: &str) -> Result<(), &'static str> {
+pub fn recycle(l: &Leftover, p: &Program, h: &Hives, env: &Env, log: &str) -> Result<(), Why> {
     if still_there(h, p) {
-        return Err("programnya ternyata masih terpasang");
+        return Err(Why::StillInstalled);
     }
     let others = list(h);
     if !leftovers(p, &others, env).iter().any(|x| x.path == l.path) {
-        return Err(clean::CHANGED);
+        return Err(Why::Changed);
     }
     let here = norm(&l.path);
     if sys::processes().iter().any(|x| sys::process_path(x.pid).is_some_and(|x| under(&norm(&x), &here))) {
-        return Err(clean::IN_USE);
+        return Err(Why::InUse);
     }
     if l.path.encode_utf16().count() >= 259 {
-        return Err(clean::TOO_LONG);
+        return Err(Why::TooLong);
     }
     let size = folder_size(&l.path);
     if size > win::recycle_bin_room(&l.path[..3]) {
-        return Err(clean::BIN_FULL);
+        return Err(Why::BinFull);
     }
     let _com = win::Com::new();
     win::send_to_recycle_bin(std::slice::from_ref(&l.path));
     if win::exists(&l.path) {
-        return Err(clean::NO_ACCESS);
+        return Err(Why::NoAccess);
     }
     clean::note(log, "Recycle Bin", size, &l.path);
     Ok(())

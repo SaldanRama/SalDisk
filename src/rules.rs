@@ -33,6 +33,22 @@ pub enum Rule {
     WindowsTemp,
 }
 
+/// Teks dalam bahasa Indonesia dan Inggris.
+pub type Both = (&'static str, &'static str);
+
+pub fn pick(b: Both) -> &'static str {
+    t!(b.0, b.1)
+}
+
+struct RuleText {
+    title: Both,
+    what: Both,
+    effect: Both,
+    min_age_days: i64,
+    before_logon: bool,
+    needs_admin: bool,
+}
+
 pub struct RuleInfo {
     pub title: &'static str,
     pub what: &'static str,
@@ -44,73 +60,73 @@ pub struct RuleInfo {
     pub needs_admin: bool,
 }
 
-const fn info(title: &'static str, what: &'static str, effect: &'static str, min_age_days: i64) -> RuleInfo {
-    RuleInfo { title, what, effect, min_age_days, before_logon: false, needs_admin: false }
+const fn info(title: Both, what: Both, effect: Both, min_age_days: i64) -> RuleText {
+    RuleText { title, what, effect, min_age_days, before_logon: false, needs_admin: false }
 }
 
-static RULES: [RuleInfo; 10] = [
-    RuleInfo {
+static RULES: [RuleText; 10] = [
+    RuleText {
         before_logon: true,
         ..info(
-            "File sementara (Temp)",
-            "Sisa kerja program dan installer di folder Temp.",
-            "Tidak ada efek. File yang masih baru atau sedang dipakai dilewati.",
+            ("File sementara (Temp)", "Temporary files (Temp)"),
+            ("Sisa kerja program dan installer di folder Temp.", "Leftovers from programs and installers in the Temp folder."),
+            ("Tidak ada efek. File yang masih baru atau sedang dipakai dilewati.", "No effect. Recent files and files in use are left alone."),
             2,
         )
     },
     info(
-        "Cache browser",
-        "Salinan gambar dan halaman web. Password, riwayat, dan bookmark tidak termasuk.",
-        "Situs terbuka sedikit lebih lambat pada kunjungan pertama.",
+        ("Cache browser", "Browser cache"),
+        ("Salinan gambar dan halaman web. Password, riwayat, dan bookmark tidak termasuk.", "Copies of images and web pages. Passwords, history and bookmarks are not included."),
+        ("Situs terbuka sedikit lebih lambat pada kunjungan pertama.", "Sites open slightly slower on the first visit."),
         0,
     ),
     info(
-        "Cache aplikasi",
-        "Cache tampilan milik aplikasi seperti Discord atau VS Code. Data dan login tidak termasuk.",
-        "Aplikasi membuatnya lagi saat dibuka.",
+        ("Cache aplikasi", "App cache"),
+        ("Cache tampilan milik aplikasi seperti Discord atau VS Code. Data dan login tidak termasuk.", "Display caches of apps such as Discord or VS Code. Data and sign-ins are not included."),
+        ("Aplikasi membuatnya lagi saat dibuka.", "Apps rebuild it when they open."),
         0,
     ),
     info(
-        "Cache alat pemrograman",
-        "Paket yang pernah diunduh npm, pip, Yarn, Composer, dan Go. Proyek Anda tidak termasuk.",
-        "Paket diunduh ulang saat dibutuhkan lagi.",
+        ("Cache alat pemrograman", "Developer tool cache"),
+        ("Paket yang pernah diunduh npm, pip, Yarn, Composer, dan Go. Proyek Anda tidak termasuk.", "Packages downloaded by npm, pip, Yarn, Composer and Go. Your projects are not included."),
+        ("Paket diunduh ulang saat dibutuhkan lagi.", "Packages are downloaded again when needed."),
         1,
     ),
     info(
-        "Cache grafis (shader)",
-        "Hasil olahan kartu grafis untuk game dan aplikasi 3D.",
-        "Game bisa tersendat sebentar saat pertama dibuka lagi.",
+        ("Cache grafis (shader)", "Graphics cache (shaders)"),
+        ("Hasil olahan kartu grafis untuk game dan aplikasi 3D.", "Data your graphics card prepared for games and 3D apps."),
+        ("Game bisa tersendat sebentar saat pertama dibuka lagi.", "Games may stutter briefly the first time you open them again."),
         0,
     ),
     info(
-        "Sisa installer pembaruan",
-        "Installer yang ditinggalkan aplikasi setelah memperbarui diri.",
-        "Pembaruan berikutnya mengunduh paket penuh.",
+        ("Sisa installer pembaruan", "Update installer leftovers"),
+        ("Installer yang ditinggalkan aplikasi setelah memperbarui diri.", "Installers left behind by apps after updating themselves."),
+        ("Pembaruan berikutnya mengunduh paket penuh.", "The next update downloads the full package."),
         7,
     ),
     info(
-        "Laporan error dan crash",
-        "Rekaman memori yang dibuat saat program atau Windows berhenti mendadak.",
-        "Tidak ada efek, kecuali Anda sedang menelusuri penyebab crash.",
+        ("Laporan error dan crash", "Error and crash reports"),
+        ("Rekaman memori yang dibuat saat program atau Windows berhenti mendadak.", "Memory records made when a program or Windows stopped suddenly."),
+        ("Tidak ada efek, kecuali Anda sedang menelusuri penyebab crash.", "No effect, unless you are looking into the cause of a crash."),
         2,
     ),
-    info("Cache internet Windows", "File web sementara yang disimpan komponen Windows.", "Tidak ada efek.", 2),
-    RuleInfo {
+    info(("Cache internet Windows", "Windows internet cache"), ("File web sementara yang disimpan komponen Windows.", "Temporary web files stored by Windows components."), ("Tidak ada efek.", "No effect."), 2),
+    RuleText {
         needs_admin: true,
         ..info(
-            "Unduhan Windows Update",
-            "Paket pembaruan Windows yang sudah diunduh.",
-            "Pembaruan yang belum terpasang akan diunduh ulang. Perlu mode administrator.",
+            ("Unduhan Windows Update", "Windows Update downloads"),
+            ("Paket pembaruan Windows yang sudah diunduh.", "Windows update packages that were already downloaded."),
+            ("Pembaruan yang belum terpasang akan diunduh ulang. Perlu mode administrator.", "Updates not installed yet are downloaded again. Needs administrator mode."),
             10,
         )
     },
-    RuleInfo {
+    RuleText {
         before_logon: true,
         needs_admin: true,
         ..info(
-            "File sementara Windows",
-            "Folder Temp milik Windows dan layanan latar belakang.",
-            "Tidak ada efek. Perlu mode administrator.",
+            ("File sementara Windows", "Windows temporary files"),
+            ("Folder Temp milik Windows dan layanan latar belakang.", "The Temp folder of Windows and background services."),
+            ("Tidak ada efek. Perlu mode administrator.", "No effect. Needs administrator mode."),
             7,
         )
     },
@@ -131,8 +147,10 @@ impl Rule {
         Rule::WindowsTemp,
     ];
 
-    pub fn info(self) -> &'static RuleInfo {
-        &RULES[self as usize]
+    pub fn info(self) -> RuleInfo {
+        let r = &RULES[self as usize];
+        let (title, what, effect) = (pick(r.title), pick(r.what), pick(r.effect));
+        RuleInfo { title, what, effect, min_age_days: r.min_age_days, before_logon: r.before_logon, needs_admin: r.needs_admin }
     }
 
     /// Folder Temp: subfolder yang sudah kosong ikut dibersihkan.
@@ -168,8 +186,12 @@ pub enum Place {
 }
 
 type Action = Option<(&'static str, &'static str)>;
-const APPS: Action = Some(("Buka daftar aplikasi", "ms-settings:appsfeatures"));
-const STORAGE: Action = Some(("Buka pembersihan Windows", "ms-settings:storagesense"));
+fn apps() -> Action {
+    Some((t!("Buka daftar aplikasi", "Open the app list"), "ms-settings:appsfeatures"))
+}
+fn storage() -> Action {
+    Some((t!("Buka pembersihan Windows", "Open Windows cleanup"), "ms-settings:storagesense"))
+}
 
 impl Place {
     pub fn protected(self) -> bool {
@@ -184,81 +206,81 @@ impl Place {
     pub fn info(self) -> (&'static str, &'static str, Action) {
         match self {
             Place::System => (
-                "Bagian dari Windows",
-                "Menghapusnya bisa membuat Windows gagal berjalan. Gunakan pembersihan resmi Windows bila ingin mengecilkannya.",
-                STORAGE,
+                t!("Bagian dari Windows", "Part of Windows"),
+                t!("Menghapusnya bisa membuat Windows gagal berjalan. Gunakan pembersihan resmi Windows bila ingin mengecilkannya.", "Deleting it can stop Windows from working. Use the official Windows cleanup if you want to shrink it."),
+                storage(),
             ),
             Place::Installer => (
-                "Arsip installer Windows",
-                "Dipakai Windows untuk memperbarui, memperbaiki, dan mencopot program. Tanpa file ini program bisa tidak dapat dicopot.",
+                t!("Arsip installer Windows", "Windows installer archive"),
+                t!("Dipakai Windows untuk memperbarui, memperbaiki, dan mencopot program. Tanpa file ini program bisa tidak dapat dicopot.", "Windows uses it to update, repair and uninstall programs. Without it a program may become impossible to uninstall."),
                 None,
             ),
             Place::OldWindows => (
-                "Windows versi lama",
-                "Boleh dihapus, tetapi harus lewat Windows: buka File sementara, lalu centang instalasi Windows sebelumnya. Setelah itu Anda tidak bisa kembali ke versi lama.",
-                STORAGE,
+                t!("Windows versi lama", "Previous Windows version"),
+                t!("Boleh dihapus, tetapi harus lewat Windows: buka File sementara, lalu centang instalasi Windows sebelumnya. Setelah itu Anda tidak bisa kembali ke versi lama.", "Fine to delete, but only through Windows: open Temporary files, then tick the previous Windows installation. After that you cannot go back to the old version."),
+                storage(),
             ),
             Place::Hibernate => (
-                "File hibernasi",
-                "Menyimpan isi memori saat hibernasi dan Fast Startup. Untuk menghilangkannya, jalankan powercfg /h off sebagai administrator. Hibernasi dan Fast Startup ikut mati.",
+                t!("File hibernasi", "Hibernation file"),
+                t!("Menyimpan isi memori saat hibernasi dan Fast Startup. Untuk menghilangkannya, jalankan powercfg /h off sebagai administrator. Hibernasi dan Fast Startup ikut mati.", "Holds the contents of memory during hibernation and Fast Startup. To remove it, run powercfg /h off as administrator. Hibernation and Fast Startup turn off with it."),
                 None,
             ),
-            Place::PageFile => ("Memori virtual Windows", "Dipakai sebagai cadangan RAM. Ukurannya diatur otomatis oleh Windows.", None),
+            Place::PageFile => (t!("Memori virtual Windows", "Windows virtual memory"), t!("Dipakai sebagai cadangan RAM. Ukurannya diatur otomatis oleh Windows.", "Used as backup for RAM. Windows manages its size automatically."), None),
             Place::Program => (
-                "Program terpasang",
-                "Menghapus satu file bisa merusak programnya. Bila programnya tidak dipakai, copot lewat Pengaturan.",
-                APPS,
+                t!("Program terpasang", "Installed program"),
+                t!("Menghapus satu file bisa merusak programnya. Bila programnya tidak dipakai, copot lewat Pengaturan.", "Deleting a single file can break the program. If you do not use it, uninstall it through Settings."),
+                apps(),
             ),
             Place::PortableProgram => (
-                "Isi folder program",
-                "Folder ini berisi komponen program. Bila programnya tidak dipakai, copot lewat Pengaturan, atau hapus seluruh foldernya sendiri bila program itu portabel.",
-                APPS,
+                t!("Isi folder program", "Program folder contents"),
+                t!("Folder ini berisi komponen program. Bila programnya tidak dipakai, copot lewat Pengaturan, atau hapus seluruh foldernya sendiri bila program itu portabel.", "This folder contains program components. If you do not use the program, uninstall it through Settings, or delete the whole folder yourself if it is portable."),
+                apps(),
             ),
             Place::AppData => (
-                "Data aplikasi",
-                "Bisa berisi pengaturan, login, atau hasil kerja Anda. Kosongkan dari dalam aplikasinya, atau copot aplikasinya bila tidak dipakai.",
-                APPS,
+                t!("Data aplikasi", "App data"),
+                t!("Bisa berisi pengaturan, login, atau hasil kerja Anda. Kosongkan dari dalam aplikasinya, atau copot aplikasinya bila tidak dipakai.", "May contain settings, sign-ins or your work. Clear it from inside the app, or uninstall the app if you do not use it."),
+                apps(),
             ),
             Place::OwnCache => (
-                "Cache milik aplikasi",
-                "Biasanya bisa dikosongkan dari menu pengaturan aplikasinya. Tidak disarankan dihapus dari sini karena isinya belum bisa dipastikan hanya cache.",
+                t!("Cache milik aplikasi", "App-owned cache"),
+                t!("Biasanya bisa dikosongkan dari menu pengaturan aplikasinya. Tidak disarankan dihapus dari sini karena isinya belum bisa dipastikan hanya cache.", "Usually you can clear it in the app's own settings. Not recommended to delete here, because it may hold more than cache."),
                 None,
             ),
-            Place::OtherUser => ("Milik pengguna lain", "Masuk dengan akun pemiliknya untuk memeriksa file ini.", None),
+            Place::OtherUser => (t!("Milik pengguna lain", "Belongs to another user"), t!("Masuk dengan akun pemiliknya untuk memeriksa file ini.", "Sign in with the owner's account to check this file."), None),
             Place::Recycle => (
-                "Isi Recycle Bin",
-                "Sudah Anda hapus sebelumnya. Kosongkan Recycle Bin di halaman Aman dihapus untuk mendapat ruangnya.",
+                t!("Isi Recycle Bin", "Recycle Bin contents"),
+                t!("Sudah Anda hapus sebelumnya. Kosongkan Recycle Bin di halaman Aman dihapus untuk mendapat ruangnya.", "You already deleted this. Empty the Recycle Bin on the Safe to delete page to get the space back."),
                 None,
             ),
-            Place::Git => ("Riwayat proyek Git", "Menghapus satu file di sini merusak riwayat proyek.", None),
+            Place::Git => (t!("Riwayat proyek Git", "Git project history"), t!("Menghapus satu file di sini merusak riwayat proyek.", "Deleting a single file here breaks the project history."), None),
             Place::NodeModules => (
-                "Paket proyek Node.js",
-                "Jangan hapus satu per satu. Bila proyeknya tidak aktif, hapus seluruh folder node_modules, lalu pulihkan dengan npm install saat dibutuhkan.",
+                t!("Paket proyek Node.js", "Node.js project packages"),
+                t!("Jangan hapus satu per satu. Bila proyeknya tidak aktif, hapus seluruh folder node_modules, lalu pulihkan dengan npm install saat dibutuhkan.", "Do not delete files one by one. If the project is inactive, delete the whole node_modules folder and restore it with npm install when needed."),
                 None,
             ),
             Place::DevPackages => (
-                "Paket alat pemrograman",
-                "Proyek Anda merujuk langsung ke sini. Boleh dikosongkan lewat alatnya sendiri, tetapi semua proyek perlu mengunduh ulang.",
+                t!("Paket alat pemrograman", "Developer tool packages"),
+                t!("Proyek Anda merujuk langsung ke sini. Boleh dikosongkan lewat alatnya sendiri, tetapi semua proyek perlu mengunduh ulang.", "Your projects refer to this directly. You can clear it with the tool itself, but every project must download again."),
                 None,
             ),
             Place::AiModels => (
-                "Model AI yang diunduh",
-                "Hapus dari alat yang mengunduhnya, misalnya ollama rm atau huggingface-cli delete-cache.",
+                t!("Model AI yang diunduh", "Downloaded AI models"),
+                t!("Hapus dari alat yang mengunduhnya, misalnya ollama rm atau huggingface-cli delete-cache.", "Delete them with the tool that downloaded them, such as ollama rm or huggingface-cli delete-cache."),
                 None,
             ),
             Place::Emulator => (
-                "Perangkat virtual Android",
-                "Hapus lewat Device Manager di Android Studio supaya tidak meninggalkan sisa.",
+                t!("Perangkat virtual Android", "Android virtual device"),
+                t!("Hapus lewat Device Manager di Android Studio supaya tidak meninggalkan sisa.", "Delete it through Device Manager in Android Studio so nothing is left behind."),
                 None,
             ),
             Place::Fresh => (
-                "File sementara yang masih baru",
-                "Mungkin masih dipakai program yang sedang berjalan. Pindai lagi beberapa hari lagi atau setelah komputer dinyalakan ulang.",
+                t!("File sementara yang masih baru", "Recent temporary file"),
+                t!("Mungkin masih dipakai program yang sedang berjalan. Pindai lagi beberapa hari lagi atau setelah komputer dinyalakan ulang.", "May still be used by a running program. Scan again in a few days or after restarting the computer."),
                 None,
             ),
-            Place::SystemFile => ("File sistem", "Windows atau sebuah program menandai file ini sebagai file sistem.", None),
-            Place::Personal => ("Folder pribadi", "", None),
-            Place::Other => ("Folder Anda", "", None),
+            Place::SystemFile => (t!("File sistem", "System file"), t!("Windows atau sebuah program menandai file ini sebagai file sistem.", "Windows or a program marked this file as a system file."), None),
+            Place::Personal => (t!("Folder pribadi", "Personal folder"), "", None),
+            Place::Other => (t!("Folder Anda", "Your folders"), "", None),
         }
     }
 }
@@ -408,6 +430,8 @@ fn root_folder(name: &str) -> Option<Place> {
         "windows.old" | "$windows.~bt" | "$windows.~ws" | "$getcurrent" | "esd" => Place::OldWindows,
         "program files" | "program files (x86)" | "windowsapps" | "xboxgames" | "riot games" | "epic games" | "steamlibrary" => Place::Program,
         "programdata" => Place::AppData,
+        // Tempat program yang dipindahkan SalDisk dari drive lain.
+        n if n.starts_with("saldisk programs") => Place::Program,
         _ => return None,
     })
 }
@@ -679,6 +703,17 @@ pub enum Kind {
     Other,
 }
 
+impl Kind {
+    pub const ALL: [Kind; 16] = {
+        use Kind::*;
+        [Video, Audio, Image, Archive, Installer, DiskImage, VirtualDisk, Backup, Database, Project, Document, Email, AiModel, Broken, Log, Other]
+    };
+
+    pub fn bit(self) -> u32 {
+        1 << self as u32
+    }
+}
+
 pub fn kind(name: &str) -> Kind {
     let Some((stem, ext)) = name.rsplit_once('.') else { return Kind::Other };
     if stem.is_empty() {
@@ -713,20 +748,20 @@ impl Kind {
         match self {
             Kind::Video => "Video",
             Kind::Audio => "Audio",
-            Kind::Image => "Gambar",
-            Kind::Archive => "Arsip",
+            Kind::Image => t!("Gambar", "Image"),
+            Kind::Archive => t!("Arsip", "Archive"),
             Kind::Installer => "Installer",
-            Kind::DiskImage => "Image disk",
-            Kind::VirtualDisk => "Disk virtual",
-            Kind::Backup => "Cadangan",
+            Kind::DiskImage => t!("Image disk", "Disk image"),
+            Kind::VirtualDisk => t!("Disk virtual", "Virtual disk"),
+            Kind::Backup => t!("Cadangan", "Backup"),
             Kind::Database => "Database",
-            Kind::Project => "Proyek",
-            Kind::Document => "Dokumen",
+            Kind::Project => t!("Proyek", "Project"),
+            Kind::Document => t!("Dokumen", "Document"),
             Kind::Email => "Email",
-            Kind::AiModel => "Data biner",
-            Kind::Broken => "Unduhan terputus",
+            Kind::AiModel => t!("Data biner", "Binary data"),
+            Kind::Broken => t!("Unduhan terputus", "Broken download"),
             Kind::Log => "Log",
-            Kind::Other => "Lainnya",
+            Kind::Other => t!("Lainnya", "Other"),
         }
     }
 }
@@ -758,16 +793,16 @@ pub fn reason(f: &FileItem, tree: &Tree) -> &'static str {
         return f.place.title();
     }
     if f.dup_of.is_some() {
-        return "Duplikat";
+        return t!("Duplikat", "Duplicate");
     }
     let k = kind(&f.name);
     if f.level == Level::Unused {
         match k {
-            Kind::Archive if has_extracted_twin(f, tree) => return "Ada hasil ekstrak",
-            Kind::Archive => return "Arsip lama",
-            Kind::Installer => return "Installer lama",
-            Kind::DiskImage => return "Image disk lama",
-            Kind::Log => return "Log lama",
+            Kind::Archive if has_extracted_twin(f, tree) => return t!("Ada hasil ekstrak", "Already extracted"),
+            Kind::Archive => return t!("Arsip lama", "Old archive"),
+            Kind::Installer => return t!("Installer lama", "Old installer"),
+            Kind::DiskImage => return t!("Image disk lama", "Old disk image"),
+            Kind::Log => return t!("Log lama", "Old log"),
             _ => {}
         }
     }
@@ -781,34 +816,34 @@ pub fn explain(f: &FileItem, tree: &Tree, files: &[FileItem], c: &Classifier) ->
     let dir = tree.path(f.dir);
     let mut text = match f.dup_of {
         Some(keep) => {
-            format!("Isinya tampak sama dengan {}. Salinan itu yang disarankan untuk disimpan.", tree.file_path(&files[keep as usize]))
+            f!("Isinya tampak sama dengan {}. Salinan itu yang disarankan untuk disimpan.", "Its contents look the same as {}. That copy is the one suggested to keep.", tree.file_path(&files[keep as usize]))
         }
         None => match kind(&f.name) {
-            Kind::Broken => "Unduhan yang tidak selesai. File seperti ini tidak bisa dibuka.",
-            Kind::Installer => "File pemasang. Setelah programnya terpasang, biasanya tidak diperlukan lagi.",
+            Kind::Broken => t!("Unduhan yang tidak selesai. File seperti ini tidak bisa dibuka.", "A download that never finished. Files like this cannot be opened."),
+            Kind::Installer => t!("File pemasang. Setelah programnya terpasang, biasanya tidak diperlukan lagi.", "A setup file. Usually not needed once the program is installed."),
             Kind::DiskImage => {
-                "Image disk atau installer sistem. Biasanya bisa diunduh lagi, tetapi periksa dulu bila ini cadangan buatan Anda."
+                t!("Image disk atau installer sistem. Biasanya bisa diunduh lagi, tetapi periksa dulu bila ini cadangan buatan Anda.", "A disk image or system installer. Usually you can download it again, but check first whether it is a backup you made.")
             }
             Kind::Archive if has_extracted_twin(f, tree) => {
-                "Kemungkinan sudah diekstrak: folder bernama sama ada di sebelahnya. Pastikan isinya lengkap sebelum menghapus arsip ini."
+                t!("Kemungkinan sudah diekstrak: folder bernama sama ada di sebelahnya. Pastikan isinya lengkap sebelum menghapus arsip ini.", "Probably extracted already: a folder with the same name is next to it. Make sure the contents are complete before deleting this archive.")
             }
-            Kind::Archive => "Arsip. Bila isinya sudah diekstrak, arsipnya biasanya tidak diperlukan lagi.",
-            Kind::Log => "Catatan atau rekaman error sebuah program. Jarang dibutuhkan lagi.",
-            Kind::VirtualDisk => "Berisi seluruh isi sebuah komputer virtual. Menghapusnya menghapus semua data di dalamnya.",
-            Kind::Backup => "File cadangan. Pastikan Anda punya salinan lain sebelum menghapusnya.",
-            Kind::Database => "Bisa berisi data yang masih dipakai sebuah program. Periksa dulu.",
-            Kind::Project => "File kerja. Pastikan proyeknya memang sudah selesai dan tersimpan di tempat lain.",
-            Kind::Email => "Berisi email Anda. Jangan dihapus bila masih memakai Outlook atau aplikasi email.",
-            Kind::AiModel => "Kemungkinan model AI atau data biner besar. Bisa diunduh lagi bila Anda tahu sumbernya.",
-            _ => "File pribadi. Hanya Anda yang tahu apakah file ini masih diperlukan.",
+            Kind::Archive => t!("Arsip. Bila isinya sudah diekstrak, arsipnya biasanya tidak diperlukan lagi.", "An archive. Once extracted, the archive itself is usually not needed."),
+            Kind::Log => t!("Catatan atau rekaman error sebuah program. Jarang dibutuhkan lagi.", "A log or error record of a program. Rarely needed again."),
+            Kind::VirtualDisk => t!("Berisi seluruh isi sebuah komputer virtual. Menghapusnya menghapus semua data di dalamnya.", "Holds an entire virtual computer. Deleting it deletes all data inside."),
+            Kind::Backup => t!("File cadangan. Pastikan Anda punya salinan lain sebelum menghapusnya.", "A backup file. Make sure you have another copy before deleting it."),
+            Kind::Database => t!("Bisa berisi data yang masih dipakai sebuah program. Periksa dulu.", "May hold data a program still uses. Check first."),
+            Kind::Project => t!("File kerja. Pastikan proyeknya memang sudah selesai dan tersimpan di tempat lain.", "A work file. Make sure the project is finished and stored somewhere else."),
+            Kind::Email => t!("Berisi email Anda. Jangan dihapus bila masih memakai Outlook atau aplikasi email.", "Contains your email. Do not delete it while you still use Outlook or another mail app."),
+            Kind::AiModel => t!("Kemungkinan model AI atau data biner besar. Bisa diunduh lagi bila Anda tahu sumbernya.", "Probably an AI model or other large binary data. You can download it again if you know the source."),
+            _ => t!("File pribadi. Hanya Anda yang tahu apakah file ini masih diperlukan.", "A personal file. Only you know whether you still need it."),
         }
         .to_string(),
     };
     if tree.in_program_folder(f.dir) {
-        text += " Foldernya berisi komponen program, jadi file ini mungkin bagian darinya.";
+        text += t!(" Foldernya berisi komponen program, jadi file ini mungkin bagian darinya.", " Its folder contains program components, so this file may be part of it.");
     }
     if c.in_onedrive(&dir) {
-        text += " File ini ada di OneDrive: menghapusnya juga menghapusnya dari cloud dan perangkat lain.";
+        text += t!(" File ini ada di OneDrive: menghapusnya juga menghapusnya dari cloud dan perangkat lain.", " This file is in OneDrive: deleting it also deletes it from the cloud and your other devices.");
     }
     text
 }

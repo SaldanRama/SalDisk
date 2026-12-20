@@ -1,18 +1,26 @@
 //! Keadaan aplikasi, pekerjaan latar belakang, dan kerangka jendela. Isi tiap halaman ada di `pages.rs`.
 
+mod growing;
+mod intro;
 mod motion;
+mod moving;
+#[cfg(test)]
+pub use moving::Room;
 mod pages;
 mod perf;
+mod preview;
+mod stage;
 pub mod theme;
 mod widgets;
 
-use crate::clean::{self, target, Cleaner, Report, Target};
+use crate::clean::{self, target, Why, Cleaner, Report, Target};
 use crate::rules::{self, Classifier, Env, Kind, Level, Rule};
 use crate::scan::{self, FileItem, ScanResult, Tree};
 use crate::monitor::AppLoad;
 use crate::programs::{Leftover, Program};
 use crate::startup::{self, Hives};
-use crate::{fmt, win};
+use crate::settings::{Settings, Theme};
+use crate::{fmt, growth, lang, relocate, win};
 use eframe::egui::{self, pos2, vec2, Color32, Key, Rect, Stroke, Ui, ViewportCommand};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering::Relaxed;
@@ -25,6 +33,7 @@ use widgets::*;
 
 /// Argumen untuk langsung membuka halaman Startup, dipakai saat beralih ke mode administrator.
 pub const OPEN_STARTUP: &str = "--startup";
+pub const OPEN_PROGRAMS: &str = "--programs";
 
 const FRAME: Duration = Duration::from_millis(15);
 
@@ -34,19 +43,21 @@ pub enum Page {
     Safe,
     Files(Level),
     Map,
+    Growth,
     History,
     Startup,
     Monitor,
     Programs,
     Health,
     Schedule,
+    Settings,
 }
 
 impl Page {
     /// Halaman yang tidak memerlukan hasil pindai.
     fn standalone(self) -> bool {
         use Page::*;
-        matches!(self, History | Startup | Monitor | Programs | Health | Schedule)
+        matches!(self, History | Startup | Monitor | Programs | Health | Schedule | Settings)
     }
 }
 
@@ -74,11 +85,11 @@ impl Group {
         self.rule.map_or("Recycle Bin", |r| r.info().title)
     }
     pub fn what(&self) -> &'static str {
-        self.rule.map_or("File yang sudah Anda hapus, tetapi masih memakan ruang.", |r| r.info().what)
+        self.rule.map_or(t!("File yang sudah Anda hapus, tetapi masih memakan ruang.", "Files you already deleted that still take up space."), |r| r.info().what)
     }
     pub fn effect(&self) -> &'static str {
         self.rule.map_or(
-            "Isinya hilang permanen dan tidak bisa dikembalikan. Periksa dulu isinya lewat ikon Recycle Bin di desktop.",
+            t!("Isinya hilang permanen dan tidak bisa dikembalikan. Periksa dulu isinya lewat ikon Recycle Bin di desktop.", "The contents are gone for good. Check them first through the Recycle Bin icon on the desktop."),
             |r| r.info().effect,
         )
     }
@@ -123,6 +134,10 @@ pub struct LogLine {
 pub enum Action {
     Clean,
     Recycle(Level),
+    MoveFiles,
+    Carry(moving::Carry),
+    /// Buka sebuah folder di Explorer.
+    Reveal(String),
     Elevate,
     Flip(Box<startup::Item>),
     Close(Box<AppLoad>),
@@ -138,7 +153,14 @@ pub struct Dialog {
     pub choices: Vec<(String, bool)>,
     pub body: String,
     pub warnings: Vec<String>,
+    /// Drive tujuan yang bisa dipilih, dan yang sedang dipilih.
+    pub drives: Vec<moving::Room>,
+    pub drive: usize,
+    /// Kenapa folder yang baru dipilih tidak bisa dipakai.
+    pub problem: &'static str,
     pub ok: &'static str,
+    /// Tulisan tombol yang tidak melakukan apa-apa.
+    pub no: &'static str,
     pub color: Color32,
     /// None: hanya pemberitahuan dengan satu tombol.
     pub action: Option<Action>,
@@ -148,9 +170,19 @@ pub struct Dialog {
     fresh: bool,
 }
 
+#[derive(Clone)]
+pub enum How {
+    Delete,
+    Bin,
+    /// Ke folder ini.
+    Move(String),
+}
+
 enum Job {
     Scan { progress: Arc<scan::Progress>, rx: Receiver<Option<ScanResult>>, expected: u64 },
-    Clean { progress: Arc<clean::Progress>, rx: Receiver<Report>, recycle: bool },
+    Clean { progress: Arc<clean::Progress>, rx: Receiver<Report>, how: How },
+    /// Memindahkan folder program.
+    Carry { progress: Arc<clean::Progress>, rx: Receiver<Dialog>, from: String, to: String },
     /// Pekerjaan singkat yang hasilnya langsung berupa dialog.
     Other { title: &'static str, rx: Receiver<Dialog> },
 }
@@ -161,6 +193,8 @@ pub struct App {
     admin: bool,
     pub animate: bool,
     log_path: String,
+    /// Folder pengaturan dan catatan SalDisk.
+    home: String,
     pub drives: Vec<Drive>,
     pub page: Page,
     pub result: Option<ScanResult>,
@@ -183,6 +217,22 @@ pub struct App {
     asian: (bool, bool),
     /// False hanya pada uji dengan profil tiruan.
     live: bool,
+    pub settings: Settings,
+    /// Jendela Windows milik aplikasi ini, untuk mewarnai judulnya. 0 bila belum ada.
+    pub window: isize,
+    /// Kapan tema Windows terakhir diperiksa.
+    glanced: Instant,
+    pub growth: growth::State,
+    pub previews: preview::Previews,
+    /// Drive tujuan pengganti, untuk uji.
+    pub elsewhere: Vec<moving::Room>,
+    fate: Option<moving::Fate>,
+    /// Jendela pilih folder sedang terbuka.
+    picking: Option<Receiver<Option<String>>>,
+    /// Kapan layar pembuka mulai tampil.
+    splash: Option<Instant>,
+    /// Langkah perkenalan yang sedang tampil.
+    pub intro: Option<usize>,
     started: Instant,
     born: Instant,
     drawn: Instant,
@@ -202,10 +252,21 @@ impl App {
     pub fn new(env: Env, log_path: String, drives: Vec<Drive>, hives: Hives) -> App {
         let dir = log_path.rsplit_once('\\').map_or(String::new(), |d| d.0.to_string());
         App {
-            perf: perf::Perf::new(hives, dir),
+            growth: growth::State::load(&dir),
+            settings: Settings { lang: if lang::en() { lang::Lang::En } else { lang::Lang::Id }, look: Theme::Light, welcomed: true, folders: vec![] },
+            window: 0,
+            previews: Default::default(),
+            elsewhere: vec![],
+            fate: None,
+            picking: None,
+            glanced: Instant::now(),
+            splash: None,
+            intro: None,
+            perf: perf::Perf::new(hives, dir.clone()),
             c: Arc::new(Classifier::new(env)),
             admin: win::is_admin(),
             animate: win::animations_enabled(),
+            home: dir.clone(),
             log_path,
             drives,
             page: Page::Overview,
@@ -240,6 +301,9 @@ impl App {
     pub fn real() -> Option<App> {
         let env = Env::real()?;
         let log = format!(r"{}\SalDisk\riwayat-hapus.txt", env.local);
+        let dir = format!(r"{}\SalDisk", env.local);
+        let settings = Settings::load(&dir);
+        lang::set(settings.lang);
         adopt_history(&format!(r"{}\SapuDisk\riwayat-hapus.txt", env.local), &log);
         let drives = win::drive_roots()
             .into_iter()
@@ -247,20 +311,66 @@ impl App {
             .filter_map(|root| {
                 let (total, free) = win::drive_space(&root);
                 let label = win::volume_label(&root);
-                let label = if label.is_empty() { "Disk".to_string() } else { label };
+                let label = if label.is_empty() { t!("Disk", "Disk").to_string() } else { label };
                 let on = win::drive_type(&root) == win::DRIVE_FIXED;
                 (total > 0).then_some(Drive { label: format!("{label} ({})", &root[..2]), root, total, free, on })
             })
             .collect();
-        let hives = Hives::real(&format!(r"{}\SalDisk", env.local));
+        let hives = Hives::real(&dir);
         let mut app = App::new(env, log, drives, hives);
         app.live = true;
+        app.intro = (!settings.welcomed).then_some(0);
+        app.splash = app.animate.then(Instant::now);
+        app.settings = settings;
+        // Bereskan pemindahan program yang terputus. Bisa lama, jadi di latar belakang.
+        std::thread::spawn(move || relocate::recover(&dir));
         Some(app)
     }
 
-    pub fn setup(&self, ctx: &egui::Context) -> bool {
-        install_style(ctx, self.animate);
+    pub fn setup(&mut self, ctx: &egui::Context) -> bool {
+        self.apply_look(ctx);
+        if self.splash.is_some() {
+            self.splash = Some(Instant::now());
+        }
         install_fonts(ctx, false, false)
+    }
+
+    fn data_dir(&self) -> String {
+        self.home.clone()
+    }
+
+    fn save_settings(&self) {
+        self.settings.save(&self.data_dir());
+    }
+
+    /// Pasang tema yang dipilih, termasuk warna judul jendelanya.
+    fn apply_look(&mut self, ctx: &egui::Context) {
+        set_dark(self.settings.dark());
+        install_style(ctx, self.animate);
+        if self.window != 0 {
+            let c = pal().side;
+            win::caption_color(self.window, c.r(), c.g(), c.b());
+        }
+        ctx.request_repaint();
+    }
+
+    /// Bila temanya mengikuti Windows, perubahannya ikut berlaku tanpa membuka ulang SalDisk.
+    fn follow_windows(&mut self, ctx: &egui::Context) {
+        if self.settings.look == Theme::System && self.glanced.elapsed() > Duration::from_secs(1) {
+            self.glanced = Instant::now();
+            if self.settings.dark() != pal().dark {
+                self.apply_look(ctx);
+            }
+        }
+    }
+
+    /// Sebagian teks dibuat saat data dibaca, jadi data itu dibaca ulang dalam bahasa yang baru.
+    fn change_language(&mut self, ctx: &egui::Context) {
+        lang::set(self.settings.lang);
+        self.save_settings();
+        self.load(false);
+        self.reload_perf(ctx);
+        ctx.request_repaint();
     }
 
     // ------------------------------------------------------------ pekerjaan latar belakang
@@ -292,14 +402,19 @@ impl App {
         self.job = Some(Job::Scan { progress, rx, expected });
     }
 
-    fn start_clean(&mut self, ctx: &egui::Context, items: Vec<Target>, empty_bin: Vec<String>, recycle: bool) {
+    fn start_clean(&mut self, ctx: &egui::Context, items: Vec<Target>, empty_bin: Vec<String>, how: How) {
         let progress = Arc::new(clean::Progress::default());
         progress.total.store(items.len() as u64, Relaxed);
         let (tx, rx) = channel();
         let (c, p, ctx, log) = (self.c.clone(), progress.clone(), ctx.clone(), self.log_path.clone());
+        let todo = how.clone();
         std::thread::spawn(move || {
             let mut cleaner = Cleaner::new(&c, Some(log));
-            let mut r = if recycle { cleaner.recycle(&items, &p) } else { cleaner.delete(&items, &p) };
+            let mut r = match &todo {
+                How::Delete => cleaner.delete(&items, &p),
+                How::Bin => cleaner.recycle(&items, &p),
+                How::Move(dest) => cleaner.relocate(&items, dest, &p),
+            };
             if !p.cancel.load(Relaxed) && !empty_bin.is_empty() {
                 let _com = win::Com::new();
                 for root in empty_bin {
@@ -311,7 +426,7 @@ impl App {
                     let (after, left) = win::query_recycle_bin(&root);
                     r.bytes += before.saturating_sub(after);
                     if left > 0 {
-                        r.skip("item Recycle Bin gagal dihapus", left);
+                        r.skip(Why::BinItem, left);
                     }
                 }
             }
@@ -320,7 +435,7 @@ impl App {
         });
         self.started = Instant::now();
         self.seen = 0.0;
-        self.job = Some(Job::Clean { progress, rx, recycle });
+        self.job = Some(Job::Clean { progress, rx, how });
     }
 
     fn start_other(&mut self, ctx: &egui::Context, title: &'static str, work: impl FnOnce() -> Dialog + Send + 'static) {
@@ -338,7 +453,7 @@ impl App {
     fn cancel(&self) {
         match &self.job {
             Some(Job::Scan { progress, .. }) => progress.cancel.store(true, Relaxed),
-            Some(Job::Clean { progress, .. }) => progress.cancel.store(true, Relaxed),
+            Some(Job::Clean { progress, .. } | Job::Carry { progress, .. }) => progress.cancel.store(true, Relaxed),
             Some(Job::Other { .. }) | None => {}
         }
     }
@@ -346,19 +461,22 @@ impl App {
     /// Ambil hasil pekerjaan yang sudah selesai.
     pub fn poll(&mut self, ctx: &egui::Context) {
         let crashed = |what: &str| {
-            let body = format!("{what} berhenti karena kesalahan yang tidak terduga. File lain tidak terpengaruh. Silakan pindai ulang.");
-            Dialog::notice("Pekerjaan berhenti", body, CORAL)
+            let body = f!("{what} berhenti karena kesalahan yang tidak terduga. File lain tidak terpengaruh. Silakan pindai ulang.", "{what} stopped because of an unexpected error. Other files are not affected. Please scan again.");
+            Dialog::notice(t!("Pekerjaan berhenti", "The job stopped"), body, pal().coral)
         };
         match &self.job {
             Some(Job::Scan { rx, .. }) => match rx.try_recv() {
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.job = None;
-                    self.dialog = Some(crashed("Pemindaian"));
+                    self.dialog = Some(crashed(t!("Pemindaian", "The scan")));
                 }
                 Ok(r) => {
                     self.job = None;
                     if let Some(r) = r {
+                        self.refresh_drives();
+                        let used: Vec<(String, u64)> = self.drives.iter().map(|d| (d.root.clone(), d.total - d.free)).collect();
+                        self.growth.record(&r, &used, self.admin);
                         self.result = Some(r);
                         self.checked.clear();
                         self.folder = None;
@@ -369,34 +487,41 @@ impl App {
                     }
                 }
             },
-            Some(Job::Clean { rx, progress, recycle }) => match rx.try_recv() {
+            Some(Job::Clean { rx, progress, how }) => match rx.try_recv() {
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.job = None;
-                    self.dialog = Some(crashed("Penghapusan"));
+                    self.dialog = Some(crashed(t!("Penghapusan", "The cleanup")));
                 }
                 Ok(r) => {
-                    let (stopped, recycle) = (progress.cancel.load(Relaxed), *recycle);
+                    let (stopped, how) = (progress.cancel.load(Relaxed), how.clone());
                     self.job = None;
                     self.forget(&r);
                     self.refresh_drives();
                     self.load(false);
-                    self.dialog = Some(report(&r, recycle, stopped));
+                    self.dialog = Some(match &how {
+                        How::Move(dest) => moving::moved_report(report(&r, false, stopped), &r, dest, stopped),
+                        how => report(&r, matches!(how, How::Bin), stopped),
+                    });
                     if self.closing {
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     }
                 }
             },
-            Some(Job::Other { rx, .. }) => match rx.try_recv() {
+            Some(Job::Other { rx, .. } | Job::Carry { rx, .. }) => match rx.try_recv() {
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.job = None;
-                    self.dialog = Some(crashed("Pekerjaan ini"));
+                    self.dialog = Some(crashed(t!("Pekerjaan ini", "This job")));
                 }
                 Ok(d) => {
                     self.job = None;
                     self.refresh_drives();
+                    self.perf.moved = relocate::list(&self.home);
                     self.dialog = Some(d);
+                    if self.closing {
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    }
                 }
             },
             None => {}
@@ -603,11 +728,11 @@ impl App {
                 let body = if list.is_empty() {
                     String::new()
                 } else {
-                    "File di atas dihapus permanen dan tidak masuk Recycle Bin. File yang sedang dipakai program lain dilewati otomatis.".into()
+                    t!("File di atas dihapus permanen dan tidak masuk Recycle Bin. File yang sedang dipakai program lain dilewati otomatis.", "The files above are deleted for good and skip the Recycle Bin. Files in use by other programs are left alone.").into()
                 };
                 let bin = on.iter().find(|g| g.rule.is_none());
                 let warnings = bin.map(|g| {
-                    format!("Recycle Bin dikosongkan ({} item, {}). Isinya tidak bisa dikembalikan.", fmt::count(g.items), fmt::size(g.bytes))
+                    f!("Recycle Bin dikosongkan ({} item, {}). Isinya tidak bisa dikembalikan.", "The Recycle Bin will be emptied ({} items, {}). Its contents cannot be restored.", fmt::count(g.items), fmt::size(g.bytes))
                 });
                 let mut items = vec![];
                 for rule in on.iter().filter_map(|g| g.rule) {
@@ -618,15 +743,14 @@ impl App {
                 Dialog {
                     items,
                     empty_bin: if bin.is_some() { r.roots.clone() } else { vec![] },
-                    choices: vec![],
-                    title: format!("Bersihkan {}?", fmt::size(on.iter().map(|g| g.bytes).sum())),
+                    title: f!("Bersihkan {}?", "Clean up {}?", fmt::size(on.iter().map(|g| g.bytes).sum())),
                     list,
                     body,
                     warnings: warnings.into_iter().collect(),
-                    ok: "Hapus permanen",
-                    color: CORAL,
+                    ok: t!("Hapus permanen", "Delete for good"),
+                    color: pal().coral,
                     action: Some(action),
-                    fresh: true,
+                    ..Dialog::blank()
                 }
             }
             Action::Recycle(level) => {
@@ -636,25 +760,23 @@ impl App {
                 let mut list: Vec<String> =
                     picked.iter().take(6).map(|&i| format!("{}, {}", file(i).name, fmt::size(file(i).size))).collect();
                 if picked.len() > 6 {
-                    list.push(format!("dan {} file lain", fmt::count(picked.len() as u64 - 6)));
+                    list.push(f!("dan {} file lain", "and {} more files", fmt::count(picked.len() as u64 - 6)));
                 }
                 let cloud = picked.iter().filter(|&&i| self.c.in_onedrive(&r.tree.path(file(i).dir))).count();
                 let mut warnings = vec![];
                 if cloud > 0 {
-                    warnings.push(format!("{cloud} file ada di OneDrive dan akan ikut hilang dari cloud dan perangkat lain."));
+                    warnings.push(f!("{cloud} file ada di OneDrive dan akan ikut hilang dari cloud dan perangkat lain.", "{cloud} of these files are in OneDrive and will also disappear from the cloud and your other devices."));
                 }
                 Dialog {
                     items: picked.iter().map(|&i| target(r, file(i), i)).collect(),
-                    empty_bin: vec![],
-                    choices: vec![],
-                    title: format!("Pindahkan {} file ke Recycle Bin?", fmt::count(picked.len() as u64)),
+                    title: f!("Pindahkan {} ke Recycle Bin?", "Move {} to the Recycle Bin?", fmt::files(picked.len() as u64)),
                     list,
-                    body: "File bisa dikembalikan dari Recycle Bin. Ruang disk baru bertambah setelah Recycle Bin dikosongkan.".into(),
+                    body: t!("File bisa dikembalikan dari Recycle Bin. Ruang disk baru bertambah setelah Recycle Bin dikosongkan.", "You can restore files from the Recycle Bin. Disk space is only freed once the bin is emptied.").into(),
                     warnings,
-                    ok: "Pindahkan",
+                    ok: t!("Pindahkan", "Move"),
                     color: level_color(level),
                     action: Some(action),
-                    fresh: true,
+                    ..Dialog::blank()
                 }
             }
             // Tindakan lain menyusun dialognya sendiri di halamannya.
@@ -666,8 +788,22 @@ impl App {
         let Some(d) = self.dialog.take() else { return };
         match d.action {
             None => {}
-            Some(Action::Clean) => self.start_clean(ctx, d.items, d.empty_bin, false),
-            Some(Action::Recycle(_)) => self.start_clean(ctx, d.items, d.empty_bin, true),
+            Some(Action::Clean) => self.start_clean(ctx, d.items, d.empty_bin, How::Delete),
+            Some(Action::Recycle(_)) => self.start_clean(ctx, d.items, d.empty_bin, How::Bin),
+            Some(Action::MoveFiles) => {
+                if let Some(t) = d.drives.get(d.drive).filter(|t| t.fits) {
+                    self.start_move(ctx, d.items, t.clone());
+                }
+            }
+            Some(Action::Carry(what)) => {
+                let root = d.drives.get(d.drive).filter(|t| t.fits).map(|t| t.root.clone());
+                self.start_carry(ctx, what, root);
+            }
+            Some(Action::Reveal(path)) => {
+                if self.live {
+                    win::launch(&path, "", false);
+                }
+            }
             Some(Action::Elevate) => self.reopen_as_admin(ctx),
             Some(Action::Flip(it)) => self.flip(&it),
             Some(Action::Close(a)) => self.close_app(*a),
@@ -683,7 +819,11 @@ impl App {
     }
 
     fn reopen_as_admin(&self, ctx: &egui::Context) {
-        let args = if self.page == Page::Startup { OPEN_STARTUP } else { "" };
+        let args = match self.page {
+            Page::Startup => OPEN_STARTUP,
+            Page::Programs => OPEN_PROGRAMS,
+            _ => "",
+        };
         if win::launch(&win::me(), args, true) {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
@@ -694,8 +834,9 @@ impl App {
     pub fn frame(&mut self, ctx: &egui::Context) {
         self.poll(ctx);
         self.poll_perf(ctx);
+        self.poll_picking();
         if ctx.input(|i| i.viewport().close_requested()) {
-            if let Some(Job::Clean { .. }) = self.job {
+            if let Some(Job::Clean { .. } | Job::Carry { .. }) = self.job {
                 // Biarkan penghapusan berhenti rapi, jangan diputus di tengah.
                 self.cancel();
                 self.closing = true;
@@ -706,15 +847,20 @@ impl App {
         if tab || click {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("keyboard"), tab));
         }
+        self.follow_windows(ctx);
+        if self.intro.is_some() {
+            self.show_intro(ctx);
+            return self.show_splash(ctx);
+        }
         if ctx.input(|i| i.key_pressed(Key::F5)) {
             self.start_scan(ctx);
         }
 
-        let side = egui::Frame::new().fill(SIDE);
+        let side = egui::Frame::new().fill(pal().side);
         egui::SidePanel::left("sisi").exact_width(268.0).resizable(false).show_separator_line(false).frame(side).show(ctx, |ui| {
             self.sidebar(ui);
         });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal().bg)).show(ctx, |ui| {
             let area = ui.max_rect().shrink2(vec2(28.0, 24.0));
             let key = if self.busy() { "sibuk".to_string() } else { format!("{:?}{}", self.page, self.result.is_some()) };
             if key != self.open {
@@ -736,6 +882,7 @@ impl App {
                         Page::Programs => self.page_programs(ui),
                         Page::Health => self.page_health(ui),
                         Page::Schedule => self.page_schedule(ui),
+                        Page::Settings => self.page_settings(ui),
                         _ => self.page_history(ui),
                     }
                 } else if self.result.is_none() {
@@ -749,64 +896,81 @@ impl App {
                             self.page_files(ui, level);
                         }
                         Page::Map => self.page_map(ui),
+                        Page::Growth => self.page_growth(ui),
                         _ => {}
                     }
                 }
             });
         });
+        self.show_viewer(ctx);
         self.show_dialog(ctx);
+        self.show_splash(ctx);
 
         if self.busy() {
-            let pause = if self.animate { 33 } else { 250 };
-            ctx.request_repaint_after(Duration::from_millis(pause));
+            ctx.request_repaint_after(if self.animate { FRAME } else { Duration::from_millis(250) });
         }
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
-        ui.painter().vline(full.right() - 0.5, full.y_range(), Stroke::new(1.0_f32, LINE));
+        ui.painter().vline(full.right() - 0.5, full.y_range(), Stroke::new(1.0_f32, pal().line));
         let mut r = full.shrink2(vec2(14.0, 14.0));
 
         let top = cut_top(&mut r, 42.0);
-        let mark = Rect::from_center_size(pos2(top.left() + 26.0, top.center().y - 2.0), vec2(32.0, 32.0));
-        logo(ui.painter(), mark, since(ui.ctx(), self.born, 0.9));
-        line(ui.painter(), mark.right() + 12.0, mark.center().y, "SalDisk", display(19.0), INK, 180.0);
+        let mark = stage::mark_place(full);
+        if !self.opening() {
+            logo(ui.painter(), mark, 1.0);
+        }
+        line(ui.painter(), mark.right() + 12.0, mark.center().y, "SalDisk", display(19.0), pal().ink, 110.0);
+        let set = Rect::from_center_size(pos2(top.right() - 18.0, mark.center().y), vec2(32.0, 32.0));
+        let free = !self.busy();
+        if icon_button(ui, set, icon::SETTINGS, t!("Pengaturan", "Settings"), free).clicked() {
+            self.go(Page::Settings);
+        }
+        let night = pal().dark;
+        let (c, name) = if night { (icon::SUN, t!("Mode terang", "Light mode")) } else { (icon::MOON, t!("Mode gelap", "Dark mode")) };
+        if icon_button(ui, set.translate(vec2(-38.0, 0.0)), c, name, true).clicked() {
+            self.settings.look = if night { Theme::Light } else { Theme::Dark };
+            self.save_settings();
+            self.apply_look(ui.ctx());
+        }
         cut_top(&mut r, 6.0);
 
         let ready = self.result.is_some() && !self.busy();
         let t = &self.totals;
         let level = |l: Level, b: u64| (Page::Files(l), level_icon(l), level_name(l), Some(b), level_color(l));
-        let nav: [(Page, char, &str, Option<u64>, Color32); 12] = [
-            (Page::Overview, icon::HOME, "Ringkasan", None, ACCENT),
-            (Page::Safe, level_icon(Level::Safe), level_name(Level::Safe), Some(t.safe), MINT),
+        let nav: [(Page, char, &str, Option<u64>, Color32); 13] = [
+            (Page::Overview, icon::HOME, t!("Ringkasan", "Overview"), None, pal().ink),
+            (Page::Safe, level_icon(Level::Safe), level_name(Level::Safe), Some(t.safe), pal().mint),
             level(Level::Unused, t.unused),
             level(Level::Review, t.review),
             level(Level::Protected, t.locked),
-            (Page::Map, icon::MAP, "Peta folder", None, ACCENT),
-            (Page::History, icon::HISTORY, "Riwayat hapus", None, ACCENT),
-            (Page::Startup, icon::POWER, "Startup", None, ACCENT),
-            (Page::Monitor, icon::SCAN, "Monitor beban", None, ACCENT),
-            (Page::Programs, icon::PACKAGE, "Copot program", None, ACCENT),
-            (Page::Health, icon::HEART, "Kesehatan", None, ACCENT),
-            (Page::Schedule, icon::CALENDAR, "Jadwal bersih", None, ACCENT),
+            (Page::Map, icon::MAP, t!("Peta folder", "Folder map"), None, pal().ink),
+            (Page::Growth, icon::GROWTH, t!("Apa yang bertambah?", "What grew?"), None, pal().ink),
+            (Page::History, icon::HISTORY, t!("Riwayat hapus", "Deletion history"), None, pal().ink),
+            (Page::Startup, icon::POWER, t!("Startup", "Startup"), None, pal().ink),
+            (Page::Monitor, icon::SCAN, t!("Monitor beban", "Load monitor"), None, pal().ink),
+            (Page::Programs, icon::PACKAGE, t!("Copot program", "Uninstall programs"), None, pal().ink),
+            (Page::Health, icon::HEART, t!("Kesehatan", "Health"), None, pal().ink),
+            (Page::Schedule, icon::CALENDAR, t!("Jadwal bersih", "Cleanup schedule"), None, pal().ink),
         ];
         // Tinggi menu mengikuti jendela, dengan menyisakan tempat untuk drive, tombol pindai, dan tautan administrator.
         let card = 46.0;
         let drives = self.drives.len().clamp(1, 2) as f32 * card;
         let room = full.bottom() - 102.0 - 12.0 - drives - r.top() - 46.0;
-        let height = (room / nav.len() as f32).clamp(31.0, 40.0);
+        let height = (room / nav.len() as f32).clamp(29.0, 40.0);
         let mut go = None;
         // Latar menu yang dipilih digambar di bawah tulisan dan bergeser ke pilihan baru.
         let pill = ui.painter().add(egui::Shape::Noop);
         for (i, (page, c, name, bytes, color)) in nav.into_iter().enumerate() {
             if i == 1 || i == 5 {
                 let gap = cut_top(&mut r, 10.0);
-                ui.painter().hline(gap.x_range().shrink(8.0), gap.center().y, Stroke::new(1.0_f32, LINE));
-            } else if i == 7 {
+                ui.painter().hline(gap.x_range().shrink(8.0), gap.center().y, Stroke::new(1.0_f32, pal().line));
+            } else if i == 8 {
                 let gap = cut_top(&mut r, 26.0);
-                let used = line(ui.painter(), gap.left() + 10.0, gap.center().y + 1.0, "Performa", text(12.0), MUTED, 100.0);
+                let used = line(ui.painter(), gap.left() + 10.0, gap.center().y + 1.0, t!("Performa", "Performance"), text(12.0), pal().muted, 100.0);
                 let from = gap.left() + 20.0 + used;
-                ui.painter().hline(from..=gap.right() - 8.0, gap.center().y + 2.0, Stroke::new(1.0_f32, LINE));
+                ui.painter().hline(from..=gap.right() - 8.0, gap.center().y + 2.0, Stroke::new(1.0_f32, pal().line));
             }
             let slot = cut_top(&mut r, height).shrink2(vec2(0.0, 1.0));
             let enabled = !self.busy() && (ready || page.standalone() || page == Page::Overview);
@@ -817,7 +981,7 @@ impl App {
                 let spot = Rect::from_min_size(pos2(slot.left(), y), vec2(slot.width(), h));
                 let mark = Rect::from_min_size(spot.min + vec2(0.0, h / 2.0 - 8.0), vec2(3.0, 16.0));
                 let fill = |r, round: f32, c| egui::Shape::from(egui::epaint::RectShape::filled(r, round, c));
-                ui.painter().set(pill, egui::Shape::Vec(vec![fill(spot, 9.0, tint.gamma_multiply(0.09)), fill(mark, 1.5, tint)]));
+                ui.painter().set(pill, egui::Shape::Vec(vec![fill(spot, 9.0, tint.gamma_multiply(pal().tint)), fill(mark, 1.5, tint)]));
             }
             if self.nav_item(ui, slot, page, c, name, bytes.filter(|_| ready), color, enabled) {
                 go = Some(page);
@@ -830,20 +994,20 @@ impl App {
         // Bawah: pilih drive, lalu pindai.
         let admin = Rect::from_min_max(pos2(r.left(), full.bottom() - 42.0), pos2(r.right(), full.bottom() - 14.0));
         if self.admin {
-            glyph(ui.painter(), pos2(admin.left() + 16.0, admin.center().y), icon::ADMIN, 14.0, MINT);
-            line(ui.painter(), admin.left() + 32.0, admin.center().y, "Mode administrator", text(13.0), MUTED, 180.0);
+            glyph(ui.painter(), pos2(admin.left() + 16.0, admin.center().y), icon::ADMIN, 14.0, pal().mint);
+            line(ui.painter(), admin.left() + 32.0, admin.center().y, t!("Mode administrator", "Administrator mode"), text(13.0), pal().muted, 180.0);
         } else {
-            glyph(ui.painter(), pos2(admin.left() + 16.0, admin.center().y), icon::ADMIN, 14.0, MUTED);
+            glyph(ui.painter(), pos2(admin.left() + 16.0, admin.center().y), icon::ADMIN, 14.0, pal().muted);
             let at = pos2(admin.left() + 32.0, admin.center().y - 9.0);
-            let resp = link(ui, at, "admin", "Buka sebagai administrator", MUTED)
-                .on_hover_text("Supaya folder sistem yang terkunci ikut terpindai");
+            let resp = link(ui, at, "admin", t!("Buka sebagai administrator", "Open as administrator"), pal().muted)
+                .on_hover_text(t!("Supaya folder sistem yang terkunci ikut terpindai", "So locked system folders are scanned too"));
             if resp.clicked() && !self.busy() {
                 self.reopen_as_admin(ui.ctx());
             }
         }
         let scan = Rect::from_min_max(pos2(r.left(), admin.top() - 52.0), pos2(r.right(), admin.top() - 8.0));
         let again = self.result.is_some();
-        let (c, label) = if again { (icon::REFRESH, "Pindai ulang") } else { (icon::SCAN, "Pindai") };
+        let (c, label) = if again { (icon::REFRESH, t!("Pindai ulang", "Scan again")) } else { (icon::SCAN, t!("Pindai", "Scan")) };
         let can = !self.busy() && self.drives.iter().any(|d| d.on);
         if button(ui, scan, "pindai", Some(c), label, Look::Ghost, can).clicked() {
             self.start_scan(ui.ctx());
@@ -873,17 +1037,17 @@ impl App {
         let t = flow(ui, resp.id, resp.hovered() && enabled && !on);
         let p = ui.painter();
         if t > 0.0 {
-            rounded(p, r, 9.0, SOFT.gamma_multiply(t), Stroke::NONE);
+            rounded(p, r, 9.0, pal().soft.gamma_multiply(t), Stroke::NONE);
         }
         let dim = if enabled { 1.0 } else { 0.42 };
         glyph(p, pos2(r.left() + 24.0, r.center().y), c, 17.0, color.gamma_multiply(dim));
-        let ink = if on { INK } else { INK.gamma_multiply(dim) };
+        let ink = if on { pal().ink } else { pal().ink.gamma_multiply(dim) };
         line(p, r.left() + 46.0, r.center().y, name, if on { bold(13.5) } else { text(13.5) }, ink, 146.0);
         if let Some(b) = bytes {
-            line_right(p, r.right() - 10.0, r.center().y + 0.5, &fmt::size(b), display(13.0), if on { color } else { MUTED });
+            line_right(p, r.right() - 10.0, r.center().y + 0.5, &fmt::size(b), display(13.0), if on { color } else { pal().muted });
         }
         if show_focus(ui, &resp) {
-            p.rect_stroke(r, 9, Stroke::new(1.5_f32, INK), egui::StrokeKind::Inside);
+            p.rect_stroke(r, 9, Stroke::new(1.5_f32, pal().ink), egui::StrokeKind::Inside);
         }
         if enabled {
             resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
@@ -906,7 +1070,7 @@ impl App {
             return;
         };
         let opened = self.veil.1;
-        let mut answer = None;
+        let (mut answer, mut pick, picking) = (None, false, self.picking.is_some());
         let frame = egui::Frame::new().inner_margin(egui::Margin::same(28));
         let rise = vec2(0.0, snap(ctx, 16.0 * (1.0 - t)));
         let area = egui::Modal::default_area(egui::Id::new("dialog")).anchor(egui::Align2::CENTER_CENTER, rise);
@@ -918,17 +1082,20 @@ impl App {
                 let c = match d.action {
                     Some(Action::Clean) => icon::BROOM,
                     Some(Action::Recycle(_) | Action::Uninstall(_) | Action::Leftovers(..)) => icon::DELETE,
+                    Some(Action::MoveFiles | Action::Carry(moving::Carry::Away(_))) => icon::MOVE,
+                    Some(Action::Carry(_)) => icon::UNDO,
+                    Some(Action::Reveal(_)) => icon::CHECK,
                     Some(Action::Elevate) => icon::ADMIN,
                     Some(Action::Flip(_)) => icon::POWER,
                     Some(Action::Close(_) | Action::Kill(_)) => icon::CLOSE,
-                    None if d.color == CORAL => icon::WARNING,
+                    None if d.color == pal().coral => icon::WARNING,
                     None => icon::CHECK,
                 };
                 if c == icon::CHECK {
                     // Berhasil: centangnya digambar, dengan satu lingkaran yang melebar lalu hilang.
                     let t = since(ctx, opened, 0.6);
                     let p = ui.painter();
-                    rounded(p, r, 10.4, d.color.gamma_multiply(0.09), Stroke::NONE);
+                    rounded(p, r, 10.4, d.color.gamma_multiply(pal().tint), Stroke::NONE);
                     tick(p, r.center(), 18.0, 2.5, ease((t - 0.35) / 0.65), d.color);
                     if t < 1.0 {
                         p.circle_stroke(r.center(), 20.0 + 14.0 * t, Stroke::new(1.5_f32, d.color.gamma_multiply(0.5 * (1.0 - t))));
@@ -949,25 +1116,41 @@ impl App {
                 });
             }
             for (i, (name, on)) in d.choices.iter_mut().enumerate() {
-                let galley = ui.painter().layout(name.clone(), text(13.5), INK, 400.0);
+                let galley = ui.painter().layout(name.clone(), text(13.5), pal().ink, 400.0);
                 let (r, _) = ui.allocate_exact_size(vec2(440.0, galley.size().y + 10.0), egui::Sense::hover());
                 if checkbox(ui, Rect::from_min_size(r.min, vec2(24.0, 28.0)), ("pilihan", i), *on, true, d.color, name).clicked() {
                     *on = !*on;
                 }
-                ui.painter().galley(r.min + vec2(34.0, 5.0), galley, INK);
+                ui.painter().galley(r.min + vec2(34.0, 5.0), galley, pal().ink);
+            }
+            for (i, t) in d.drives.iter().enumerate() {
+                let (r, _) = ui.allocate_exact_size(vec2(440.0, 50.0), egui::Sense::hover());
+                ui.add_space(8.0);
+                if drive_row(ui, r, t, i == d.drive, d.color) {
+                    (d.drive, d.problem) = (i, "");
+                }
+            }
+            if let Some(t) = d.drives.get(d.drive).filter(|t| !t.dest.is_empty()) {
+                let (r, _) = ui.allocate_exact_size(vec2(440.0, 50.0), egui::Sense::hover());
+                pick = folder_row(ui, r, &t.dest, !picking);
+                ui.add_space(8.0);
+                if !d.problem.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(d.problem).font(text(14.0)).color(pal().coral).line_height(Some(21.0))).wrap());
+                    ui.add_space(8.0);
+                }
             }
             if !d.body.is_empty() {
                 if !d.list.is_empty() || !d.choices.is_empty() {
                     ui.add_space(12.0);
                 }
-                ui.add(egui::Label::new(egui::RichText::new(&d.body).font(text(14.0)).color(MUTED).line_height(Some(21.0))).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(&d.body).font(text(14.0)).color(pal().muted).line_height(Some(21.0))).wrap());
             }
             for w in &d.warnings {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(24.0, 20.0), egui::Sense::hover());
-                    glyph(ui.painter(), r.center() - vec2(4.0, 0.0), icon::WARNING, 15.0, AMBER);
-                    ui.add(egui::Label::new(egui::RichText::new(w).font(text(14.0)).color(AMBER).line_height(Some(21.0))).wrap());
+                    glyph(ui.painter(), r.center() - vec2(4.0, 0.0), icon::WARNING, 15.0, pal().amber);
+                    ui.add(egui::Label::new(egui::RichText::new(w).font(text(14.0)).color(pal().amber).line_height(Some(21.0))).wrap());
                 });
             }
             ui.add_space(24.0);
@@ -980,7 +1163,7 @@ impl App {
             let mut first = yes;
             if d.action.is_some() {
                 cut_right(&mut bar, 10.0);
-                let no = button(ui, cut_right(&mut bar, 96.0), "batal", None, "Batal", Look::Ghost, true);
+                let no = button(ui, cut_right(&mut bar, 96.0), "batal", None, d.no, Look::Ghost, true);
                 if no.clicked() {
                     answer = Some(false);
                 }
@@ -992,10 +1175,13 @@ impl App {
             }
             let area = ui.min_rect().expand(28.0);
             let shadow = egui::epaint::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(50) };
-            let sheet = egui::epaint::RectShape::filled(area, 16, PANEL);
+            let sheet = egui::epaint::RectShape::filled(area, 16, pal().panel);
             ui.painter().set(back, egui::Shape::Vec(vec![shadow.as_shape(area, 16).into(), sheet.into()]));
         });
-        if modal.should_close() {
+        if pick {
+            self.pick_folder(ctx);
+        }
+        if modal.should_close() && !picking {
             answer = answer.or(Some(false));
         }
         match answer {
@@ -1030,8 +1216,12 @@ impl Dialog {
             choices: vec![],
             body: String::new(),
             warnings: vec![],
-            ok: "Selesai",
-            color: INK,
+            drives: vec![],
+            drive: 0,
+            problem: "",
+            ok: t!("Selesai", "Done"),
+            no: t!("Batal", "Cancel"),
+            color: pal().ink,
             action: None,
             items: vec![],
             empty_bin: vec![],
@@ -1040,30 +1230,83 @@ impl Dialog {
     }
 }
 
+/// Satu pilihan drive tujuan di dialog.
+fn drive_row(ui: &Ui, r: Rect, t: &moving::Room, on: bool, color: Color32) -> bool {
+    let sense = if t.fits { egui::Sense::click() } else { egui::Sense::hover() };
+    let resp = ui.interact(r, ui.id().with(("tujuan", &t.root)), sense);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, t.fits, on, &t.label));
+    let dim = if t.fits { 1.0 } else { 0.5 };
+    let p = ui.painter();
+    let edge = if on || show_focus(ui, &resp) { color } else if resp.hovered() && t.fits { pal().faint } else { pal().line };
+    rounded(p, r, 10.0, if on { color.gamma_multiply(pal().tint) } else { pal().panel }, Stroke::new(if on { 1.5_f32 } else { 1.0 }, edge));
+    let dot = pos2(r.left() + 22.0, r.center().y);
+    p.circle_stroke(dot, 7.5, Stroke::new(1.5_f32, if on { color } else { pal().faint.gamma_multiply(dim) }));
+    if on {
+        p.circle_filled(dot, 4.0, color);
+    }
+    glyph(p, pos2(r.left() + 52.0, r.center().y), icon::DRIVE, 18.0, pal().muted.gamma_multiply(dim));
+    let mut free = f!("{} kosong", "{} free", fmt::size(t.free));
+    if !t.fits {
+        free += t!(", tidak cukup", ", not enough");
+    }
+    let w = line_right(p, r.right() - 16.0, r.center().y, &free, text(13.0), pal().muted);
+    line(p, r.left() + 74.0, r.center().y, &t.label, bold(14.0), pal().ink.gamma_multiply(dim), r.width() - 104.0 - w);
+    let cursor = if t.fits { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default };
+    resp.on_hover_cursor(cursor).clicked()
+}
+
+/// Folder tujuan di drive yang dipilih, dengan tombol untuk menggantinya. True bila tombolnya ditekan.
+fn folder_row(ui: &Ui, r: Rect, path: &str, enabled: bool) -> bool {
+    let mut area = r.shrink2(vec2(0.0, 6.0));
+    let name = t!("Pilih folder…", "Choose folder…");
+    let b = cut_right(&mut area, button_width(ui, None, name, Look::Ghost));
+    let p = ui.painter();
+    glyph(p, pos2(r.left() + 22.0, r.center().y), icon::FOLDER, 17.0, pal().blue);
+    let width = area.right() - r.left() - 54.0;
+    let fits = |s: &str| p.layout_no_wrap(s.into(), text(13.5), pal().ink).size().x <= width;
+    // Nama folder terakhir yang paling penting, jadi yang disingkat bagian tengahnya.
+    let parts: Vec<&str> = path.split('\\').collect();
+    let mut shown = path.to_string();
+    for skip in 2..parts.len() {
+        if fits(&shown) {
+            break;
+        }
+        shown = format!(r"{}\…\{}", parts[0], parts[skip..].join("\\"));
+    }
+    line(p, r.left() + 42.0, r.center().y, &shown, text(13.5), pal().ink, width);
+    let rest = Rect::from_min_max(r.min, pos2(area.right(), r.bottom()));
+    let about = ui.interact(rest, ui.id().with("folder tujuan"), egui::Sense::hover());
+    about.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, f!("Folder tujuan: {path}", "Target folder: {path}")));
+    if shown != path {
+        about.on_hover_text(path);
+    }
+    button(ui, b, "pilih folder", None, name, Look::Ghost, enabled).clicked()
+}
+
 fn drive_card(ui: &Ui, r: Rect, d: &mut Drive, enabled: bool) {
-    let name = format!("{} {} kosong dari {}", d.label, fmt::size(d.free), fmt::size(d.total));
+    let name = f!("{} {} kosong dari {}", "{} {} free of {}", d.label, fmt::size(d.free), fmt::size(d.total));
     let p = ui.painter();
     let dim = if enabled { 1.0 } else { 0.5 };
-    let resp = checkbox(ui, r, &d.root, d.on, enabled, ACCENT, &name);
+    let resp = checkbox(ui, r, &d.root, d.on, enabled, pal().ink, &name);
     // Kotak centang digambar di tengah area klik; tutup lalu gambar ulang di posisinya yang sebenarnya.
-    rounded(p, r, 10.0, PANEL, Stroke::new(1.0_f32, if resp.hovered() && enabled { FAINT } else { LINE }));
+    rounded(p, r, 10.0, pal().panel, Stroke::new(1.0_f32, if resp.hovered() && enabled { pal().faint } else { pal().line }));
     let b = Rect::from_center_size(pos2(r.right() - 18.0, r.top() + 14.0), vec2(16.0, 16.0));
     let t = flow(ui, resp.id, d.on);
-    rounded(p, b, 5.0, BG.lerp_to_gamma(ACCENT.gamma_multiply(dim), t), Stroke::new(1.5_f32, FAINT.gamma_multiply(1.0 - t)));
+    rounded(p, b, 5.0, pal().bg.lerp_to_gamma(pal().ink.gamma_multiply(dim), t), Stroke::new(1.5_f32, pal().faint.gamma_multiply(1.0 - t)));
     if d.on {
-        tick(p, b.center(), 10.0, 1.6, t, ON_COLOR);
+        tick(p, b.center(), 10.0, 1.6, t, pal().on_color);
     }
-    glyph(p, pos2(r.left() + 17.0, r.top() + 14.0), icon::DRIVE, 15.0, if d.on { INK } else { MUTED }.gamma_multiply(dim));
-    line(p, r.left() + 32.0, r.top() + 14.0, &d.label, bold(13.0), INK.gamma_multiply(dim), r.width() - 66.0);
+    glyph(p, pos2(r.left() + 17.0, r.top() + 14.0), icon::DRIVE, 15.0, if d.on { pal().ink } else { pal().muted }.gamma_multiply(dim));
+    line(p, r.left() + 32.0, r.top() + 14.0, &d.label, bold(13.0), pal().ink.gamma_multiply(dim), r.width() - 66.0);
     let used = 1.0 - d.free as f32 / d.total.max(1) as f32;
     // Setelah membersihkan, batangnya terlihat menyusut.
     let [used] = glide(ui.ctx(), resp.id.with("terisi"), [used], 0.8);
-    let free = fmt::size(d.free) + " kosong";
-    let w = line_right(p, r.right() - 10.0, r.bottom() - 11.0, &free, text(12.0), MUTED.gamma_multiply(dim));
+    let free = f!("{} kosong", "{} free", fmt::size(d.free));
+    let w = line_right(p, r.right() - 10.0, r.bottom() - 11.0, &free, text(12.0), pal().muted.gamma_multiply(dim));
     let bar = Rect::from_min_max(pos2(r.left() + 11.0, r.bottom() - 13.0), pos2(r.right() - 20.0 - w, r.bottom() - 9.0));
-    meter(p, bar, used, if used > 0.9 { AMBER } else { STEEL }.gamma_multiply(dim));
+    meter(p, bar, used, if used > 0.9 { pal().amber } else { pal().steel }.gamma_multiply(dim));
     if show_focus(ui, &resp) {
-        p.rect_stroke(r, 9, Stroke::new(1.5_f32, INK), egui::StrokeKind::Outside);
+        p.rect_stroke(r, 9, Stroke::new(1.5_f32, pal().ink), egui::StrokeKind::Outside);
     }
     if resp.clicked() {
         d.on = !d.on;
@@ -1144,32 +1387,32 @@ fn make_group(rule: Rule, files: &[FileItem], tree: &Tree, probe: &Cleaner, env:
         bytes: files.iter().map(|f| f.size).sum(),
         items: files.len() as u64,
         on: false,
-        warning: (!open.is_empty()).then(|| format!("Tutup dulu {} supaya cache-nya ikut terhapus", open.join(", "))),
+        warning: (!open.is_empty()).then(|| f!("Tutup dulu {} supaya cache-nya ikut terhapus", "Close {} first so its cache can be removed too", open.join(", "))),
         folders,
     }
 }
 
 fn report(r: &Report, recycle: bool, stopped: bool) -> Dialog {
-    let n = fmt::count(r.gone.len() as u64);
+    let n = fmt::files(r.gone.len() as u64);
     let title = if r.gone.is_empty() && r.bytes == 0 {
-        "Tidak ada file yang dihapus".to_string()
+        t!("Tidak ada file yang dihapus", "No files were deleted").to_string()
     } else if recycle {
-        format!("{n} file dipindahkan ke Recycle Bin")
+        f!("{n} dipindahkan ke Recycle Bin", "{n} moved to the Recycle Bin")
     } else {
-        format!("{} berhasil dibersihkan", fmt::size(r.bytes))
+        f!("{} berhasil dibersihkan", "{} cleaned up", fmt::size(r.bytes))
     };
     let mut body = match (r.gone.is_empty(), recycle) {
         (true, _) => String::new(),
-        (_, true) => format!("Kosongkan Recycle Bin dari halaman Aman dihapus untuk mendapatkan kembali {}.", fmt::size(r.bytes)),
-        (_, false) => format!("{n} file dihapus."),
+        (_, true) => f!("Kosongkan Recycle Bin dari halaman Aman dihapus untuk mendapatkan kembali {}.", "Empty the Recycle Bin from the Safe to delete page to get {} back.", fmt::size(r.bytes)),
+        (_, false) => f!("{n} dihapus.", "{n} deleted."),
     };
     if stopped {
-        body += " Dihentikan sebelum selesai.";
+        body += t!(" Dihentikan sebelum selesai.", " Stopped before it finished.");
     }
     let mut skipped: Vec<_> = r.skipped.iter().collect();
     skipped.sort_by_key(|s| std::cmp::Reverse(*s.1));
-    let warnings = skipped.iter().take(6).map(|(why, n)| format!("{} file dilewati: {why}", fmt::count(**n))).collect();
-    Dialog { title, body: body.trim().into(), warnings, color: MINT, ..Dialog::blank() }
+    let warnings = skipped.iter().take(6).map(|(why, n)| f!("{} dilewati: {why}", "{} skipped: {why}", fmt::files(**n))).collect();
+    Dialog { title, body: body.trim().into(), warnings, color: pal().mint, ..Dialog::blank() }
 }
 
 /// Lanjutkan riwayat dari masa aplikasi ini masih bernama SapuDisk. Catatan lamanya dibiarkan di tempatnya.

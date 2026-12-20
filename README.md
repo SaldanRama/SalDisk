@@ -1,6 +1,6 @@
 # SalDisk
 
-Aplikasi Windows untuk mencari file besar, menunjukkan mana yang aman dihapus, membersihkannya setelah disetujui, dan mengurus hal yang memperlambat komputer. Ditulis dengan Rust; satu file `.exe` tanpa instalasi dan tanpa .NET.
+Aplikasi Windows untuk mencari file besar, menunjukkan mana yang aman dihapus, membersihkannya setelah disetujui, dan mengurus hal yang memperlambat komputer. Ditulis dengan Rust; satu file `.exe` tanpa instalasi dan tanpa .NET. Tersedia dalam bahasa Indonesia dan Inggris, dengan tema terang dan gelap.
 
 ## Mengunduh
 
@@ -21,6 +21,25 @@ Merah hanya dipakai untuk tindakan yang tidak bisa dibatalkan.
 
 Peta folder memakai warna sendiri untuk jenis isi: biru folder Anda, merah muda video/foto/musik, ungu program, oranye data aplikasi, hijau aman dihapus, abu-abu tua Windows, abu-abu muda lainnya.
 
+Foto, video, dan banyak dokumen punya pratinjau di panel kanan; klik untuk memperbesar. Gambarnya dari Windows, jadi jenis file yang didukung sama dengan di Explorer. Video tampil sebagai satu cuplikan dan diputar di pemutar bawaan.
+
+Bahasa, tema, dan perkenalan singkat tentang keempat status ada di **Pengaturan** (ikon gerigi).
+
+## Apa yang bertambah?
+
+Setiap pindaian mencatat ukuran folder 20 MB ke atas. Mulai pindaian kedua, halaman ini menunjukkan folder mana yang membesar atau mengecil dan file besar mana yang baru. Klik titik di grafik untuk memilih pembandingnya. Maksimal 14 catatan disimpan; hapus lewat Pengaturan.
+
+## Memindahkan ke drive lain
+
+**File:** centang di *Mungkin tak terpakai* atau *Periksa dulu*, lalu tekan **Ke drive lain**. Hanya filenya yang pindah, tanpa folder pembungkusnya. Tujuannya folder `D:\Dipindah dari C`, atau folder lain lewat **Pilih folder…**; pilihan itu diingat untuk tiap drive. Nama yang sudah terpakai diberi nomor, tidak ditimpa.
+
+**Program:** pilih programnya di *Copot program*, lalu tekan **Pindah ke drive lain**. Isinya pindah ke `D:\SalDisk Programs`, dan alamat lamanya menjadi tautan folder (junction), sehingga pintasan, pengaturan, dan pembaruan tetap memakai alamat yang sama. **Kembalikan** membatalkannya kapan saja.
+
+- Yang tidak bisa dipindah: driver, komponen bersama, antivirus, bagian Windows, program yang memasang layanan, dan program yang folder pemasangannya tidak tercatat. Alasannya ditampilkan.
+- Drive tujuan program harus terpasang tetap dan berformat NTFS. Jangan dilepas atau diformat selama program tinggal di sana.
+- Program milik semua pengguna memerlukan mode administrator.
+- Sebagian kecil program mungkin menolak berjalan lewat tautan folder. Coba buka setelah dipindah, dan kembalikan bila bermasalah.
+
 Keyboard: Tab berpindah tombol, panah atas/bawah memilih baris, Spasi mencentang, Esc membatalkan dialog.
 
 Animasi mengikuti setelan Windows. Untuk mematikannya: Pengaturan, Aksesibilitas, Efek visual, Efek animasi; lalu buka ulang SalDisk.
@@ -33,7 +52,7 @@ Halaman ini bisa dipakai tanpa memindai dulu.
 |---|---|
 | Startup | Program dan layanan yang jalan sendiri, beserta saran mana yang aman dimatikan. Semua bisa dinyalakan lagi |
 | Monitor beban | CPU, RAM, dan baca/tulis per program, diperbarui tiap dua detik. Program Windows tidak bisa ditutup dari sini |
-| Copot program | Membuka uninstaller resmi, lalu menawarkan folder sisa untuk dipindahkan ke Recycle Bin |
+| Copot program | Membuka uninstaller resmi, lalu menawarkan folder sisa untuk dipindahkan ke Recycle Bin. Bisa juga memindahkan program ke drive lain |
 | Kesehatan | Umur dan suhu SSD NVMe, ruang drive, RAM, baterai, dan suhu kartu grafis NVIDIA |
 | Jadwal bersih | Membersihkan cache pilihan Anda tiap 7, 14, atau 30 hari lewat Task Scheduler |
 
@@ -50,17 +69,18 @@ Halaman ini bisa dipakai tanpa memindai dulu.
 - Startup dimatikan dengan tanda yang sama seperti Task Manager. Layanan diubah dari otomatis ke manual. Tidak ada entri yang dihapus, dan antivirus terkunci.
 - Folder sisa harus bernama persis sama dengan program yang dicopot dan tidak dipakai program lain. Folder yang mungkin berisi data Anda tidak dicentang.
 - Jadwal hanya menghapus kelompok Aman yang dicentang, dengan pemeriksaan ulang yang sama.
-- Semua penghapusan dicatat di `%LOCALAPPDATA%\SalDisk\riwayat-hapus.txt`. Riwayat dari masa bernama SapuDisk disalin otomatis saat pertama dibuka.
+- Saat memindahkan, aslinya baru dihapus setelah salinannya selesai ditulis dan isinya dicocokkan (file besar lewat 64 potongan). Pemindahan program yang terputus, misalnya karena listrik padam, dibereskan saat SalDisk dibuka lagi.
+- Semua penghapusan dan pemindahan dicatat di `%LOCALAPPDATA%\SalDisk\riwayat-hapus.txt`. Riwayat dari masa bernama SapuDisk disalin otomatis saat pertama dibuka.
 
 Status "Mungkin tak terpakai" adalah dugaan dari jenis, umur, dan isi file. Periksa dulu sebelum menyetujuinya.
 
 ## Privasi
 
-SalDisk tidak memakai internet, tidak punya iklan, dan tidak mengirim data apa pun. Yang disimpan di komputer Anda hanya `%LOCALAPPDATA%\SalDisk`: riwayat hapus, pengaturan jadwal, dan daftar layanan yang Anda matikan. Selengkapnya di [PRIVASI.md](PRIVASI.md).
+SalDisk tidak memakai internet, tidak punya iklan, dan tidak mengirim data apa pun. Yang disimpan di komputer Anda hanya `%LOCALAPPDATA%\SalDisk`: riwayat, catatan ukuran folder, pengaturan, dan daftar layanan yang Anda matikan. Selengkapnya di [PRIVASI.md](PRIVASI.md).
 
 ## Menghapus SalDisk
 
-1. Nyalakan lagi startup dan layanan yang ingin dikembalikan. Catatannya ikut hilang di langkah terakhir.
+1. Nyalakan lagi startup dan layanan, serta kembalikan program yang pernah dipindah ke drive lain. Catatannya ikut hilang di langkah terakhir.
 2. Matikan jadwal di halaman **Jadwal bersih**, lalu simpan.
 3. Hapus `SalDisk.exe` dan folder `%LOCALAPPDATA%\SalDisk`.
 
@@ -81,13 +101,16 @@ Untuk memeriksa aturan pada disk asli tanpa menghapus apa pun:
 cargo test --release disk_asli -- --ignored --nocapture
 ```
 
-Uji `performa_asli` membaca data halaman Performa dengan cara yang sama. `jadwal_windows` membuat lalu menghapus satu tugas uji di Task Scheduler.
+Uji `performa_asli` membaca data halaman Performa dengan cara yang sama. `program_asli` menampilkan program mana yang bisa dipindah. `jadwal_windows` membuat lalu menghapus satu tugas uji di Task Scheduler.
 
 | Berkas | Isi |
 |---|---|
 | `src/rules.rs` | Aturan: lokasi mana yang aman, dilindungi, atau perlu diperiksa |
 | `src/scan.rs` | Pemindai paralel dan pencari duplikat |
 | `src/clean.rs` | Penghapusan beserta pemeriksaan ulangnya |
+| `src/growth.rs` | Catatan ukuran folder dan perbandingannya |
+| `src/relocate.rs` | Memindahkan program dengan junction, beserta pemulihannya |
+| `src/lang.rs`, `src/settings.rs` | Dua bahasa dan pengaturan |
 | `src/startup.rs` | Program dan layanan startup, serta sarannya |
 | `src/monitor.rs` | Pengukuran beban per program |
 | `src/programs.rs` | Program terpasang, uninstaller, dan folder sisa |

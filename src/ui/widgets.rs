@@ -39,7 +39,7 @@ pub fn rounded(p: &Painter, r: Rect, radius: f32, fill: Color32, stroke: Stroke)
 }
 
 pub fn panel(p: &Painter, r: Rect) {
-    rounded(p, r, 12.0, PANEL, Stroke::new(1.0_f32, LINE));
+    rounded(p, r, 12.0, pal().panel, Stroke::new(1.0_f32, pal().line));
 }
 
 /// Teks satu baris yang dipotong dengan elipsis bila tidak muat.
@@ -79,14 +79,14 @@ pub fn glyph(p: &Painter, at: Pos2, c: char, size: f32, color: Color32) {
 
 /// Ikon di dalam bidang kecil berwarna senada.
 pub fn chip(p: &Painter, r: Rect, c: char, color: Color32) {
-    rounded(p, r, r.width() * 0.26, color.gamma_multiply(0.09), Stroke::NONE);
+    rounded(p, r, r.width() * 0.26, color.gamma_multiply(pal().tint), Stroke::NONE);
     glyph(p, r.center(), c, r.width() * 0.46, color);
 }
 
 /// Batang perbandingan.
 pub fn meter(p: &Painter, r: Rect, fraction: f32, color: Color32) {
     let round = r.height() / 2.0;
-    p.rect_filled(r, round, TRACK);
+    p.rect_filled(r, round, pal().track);
     if fraction > 0.0 {
         let w = (r.width() * fraction.min(1.0)).max(r.height());
         p.rect_filled(Rect::from_min_size(r.min, vec2(w, r.height())), round, color);
@@ -114,7 +114,7 @@ pub fn comet(p: &Painter, c: Pos2, radius: f32, width: f32, head: f32, length: f
 
 /// Cincin berisi bagian-bagian berwarna dengan sela tipis. Yang belum terisi tampak sebagai jalur abu-abu.
 pub fn ring(p: &Painter, c: Pos2, radius: f32, width: f32, upto: f32, parts: &[(f32, Color32)]) {
-    arc(p, c, radius, width, 0.0, 1.0, TRACK);
+    arc(p, c, radius, width, 0.0, 1.0, pal().track);
     let gap = 1.25 / (radius * TAU);
     let mut at = 0.0;
     for (size, color) in parts {
@@ -126,7 +126,9 @@ pub fn ring(p: &Painter, c: Pos2, radius: f32, width: f32, upto: f32, parts: &[(
 /// Lambang SalDisk: huruf S dari dua busur cakram. Bentuknya sama dengan ikon aplikasi. `t` adalah bagian yang sudah tergambar.
 pub fn logo(p: &Painter, r: Rect, t: f32) {
     let u = r.width();
-    rounded(p, r, u * 0.25, INK, Stroke::NONE);
+    // Di tema gelap petaknya diterangkan sedikit, supaya tidak hilang di latar yang sama gelapnya.
+    let edge = if pal().dark { Stroke::new(1.0_f32, pal().faint.gamma_multiply(0.6)) } else { Stroke::NONE };
+    rounded(p, r, u * 0.25, if pal().dark { pal().soft } else { DEEP }, edge);
     let (radius, width) = (u * 0.145, u * 0.115);
     let c = r.center();
     arc(p, c + vec2(0.0, radius), radius, width, 0.70 * (1.0 - t), 0.70, Color32::WHITE);
@@ -142,7 +144,7 @@ pub fn show_focus(ui: &Ui, resp: &Response) -> bool {
 
 fn focus_ring(ui: &Ui, resp: &Response, r: Rect) {
     if show_focus(ui, resp) {
-        ui.painter().rect_stroke(r.expand(2.0), 10, Stroke::new(1.5_f32, INK), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(r.expand(2.0), 10, Stroke::new(1.5_f32, pal().ink), egui::StrokeKind::Outside);
     }
 }
 
@@ -168,15 +170,15 @@ pub enum Look {
 /// Lebar tombol yang pas untuk isinya.
 pub fn button_width(ui: &Ui, c: Option<char>, s: &str, look: Look) -> f32 {
     let font = if look == Look::Ghost { text(13.5) } else { bold(14.0) };
-    ui.painter().layout_no_wrap(s.to_owned(), font, INK).size().x + if c.is_some() { 24.0 } else { 0.0 } + 32.0
+    ui.painter().layout_no_wrap(s.to_owned(), font, pal().ink).size().x + if c.is_some() { 24.0 } else { 0.0 } + 32.0
 }
 
 /// Tombol persegi berisi ikon saja; `name` untuk petunjuk dan pembaca layar.
 pub fn icon_button(ui: &Ui, r: Rect, c: char, name: &str, enabled: bool) -> Response {
     let resp = clickable(ui, r, name, enabled, name);
     let t = flow(ui, resp.id, resp.hovered() && enabled);
-    rounded(ui.painter(), r, 7.0, PANEL.lerp_to_gamma(SOFT, t), Stroke::new(1.0_f32, LINE));
-    glyph(ui.painter(), r.center(), c, 14.0, if enabled { INK } else { FAINT });
+    rounded(ui.painter(), r, 7.0, pal().panel.lerp_to_gamma(pal().soft, t), Stroke::new(1.0_f32, pal().line));
+    glyph(ui.painter(), r.center(), c, 14.0, if enabled { pal().ink } else { pal().faint });
     focus_ring(ui, &resp, r);
     resp.on_hover_text(name)
 }
@@ -192,16 +194,16 @@ pub fn button(ui: &Ui, r: Rect, id: &str, c: Option<char>, s: &str, look: Look, 
     let (ink, font) = match look {
         Look::Solid(color) => {
             if enabled {
-                rounded(p, r, 9.0, color.lerp_to_gamma(if color == INK { Color32::WHITE } else { Color32::BLACK }, t * 0.14 + down * 0.08), Stroke::NONE);
-                (ON_COLOR, bold(14.0))
+                rounded(p, r, 9.0, color.lerp_to_gamma(if (color == pal().ink) != pal().dark { Color32::WHITE } else { Color32::BLACK }, t * 0.14 + down * 0.08), Stroke::NONE);
+                (pal().on_color, bold(14.0))
             } else {
-                rounded(p, r, 9.0, SOFT, Stroke::NONE);
-                (MUTED.gamma_multiply(0.7), bold(14.0))
+                rounded(p, r, 9.0, pal().soft, Stroke::NONE);
+                (pal().muted.gamma_multiply(0.7), bold(14.0))
             }
         }
         Look::Ghost => {
-            rounded(p, r, 9.0, PANEL.lerp_to_gamma(SOFT, t), Stroke::new(1.0_f32, LINE.lerp_to_gamma(FAINT, 0.4 + 0.4 * t)));
-            (INK.gamma_multiply(alpha), text(13.5))
+            rounded(p, r, 9.0, pal().panel.lerp_to_gamma(pal().soft, t), Stroke::new(1.0_f32, pal().line.lerp_to_gamma(pal().faint, 0.4 + 0.4 * t)));
+            (pal().ink.gamma_multiply(alpha), text(13.5))
         }
     };
     let g = p.layout_no_wrap(s.to_owned(), font, ink);
@@ -237,12 +239,12 @@ pub fn checkbox(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, on
     resp.widget_info(move || WidgetInfo::selected(WidgetType::Checkbox, enabled, on, &label));
     let b = Rect::from_center_size(r.center(), vec2(18.0, 18.0));
     let t = flow(ui, resp.id, on);
-    let edge = if on || resp.hovered() && enabled { color } else { FAINT };
+    let edge = if on || resp.hovered() && enabled { color } else { pal().faint };
     let a = if enabled { 1.0 } else { 0.4 };
     let p = ui.painter();
-    rounded(p, b, 5.0, BG.lerp_to_gamma(color, t).gamma_multiply(a), Stroke::new(1.5_f32, edge.gamma_multiply(a)));
+    rounded(p, b, 5.0, pal().bg.lerp_to_gamma(color, t).gamma_multiply(a), Stroke::new(1.5_f32, edge.gamma_multiply(a)));
     if on {
-        tick(p, b.center(), 11.0, 1.75, t, ON_COLOR);
+        tick(p, b.center(), 11.0, 1.75, t, pal().on_color);
     }
     focus_ring(ui, &resp, b);
     if enabled {
@@ -259,11 +261,11 @@ pub fn switch(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, on: 
     resp.widget_info(move || WidgetInfo::selected(WidgetType::Checkbox, true, on, &label));
     let t = flow(ui, resp.id, on);
     let p = ui.painter();
-    let off = if resp.hovered() { MUTED } else { FAINT };
-    rounded(p, r, r.height() / 2.0, off.lerp_to_gamma(MINT, t), Stroke::NONE);
+    let off = if resp.hovered() { pal().muted } else { pal().faint };
+    rounded(p, r, r.height() / 2.0, off.lerp_to_gamma(pal().mint, t), Stroke::NONE);
     let radius = r.height() / 2.0 - 3.0;
     let x = egui::lerp(r.left() + radius + 3.0..=r.right() - radius - 3.0, t);
-    p.circle_filled(pos2(x, r.center().y), radius, ON_COLOR);
+    p.circle_filled(pos2(x, r.center().y), radius, pal().on_color);
     focus_ring(ui, &resp, r);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -271,7 +273,7 @@ pub fn switch(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, on: 
 /// Garis kecil dari nilai 0 sampai 1. Nilai terbaru berada di kanan; `room` adalah jumlah titik bila penuh.
 /// `t` adalah bagian pergeseran ke kiri yang sudah dijalani sejak nilai terakhir masuk.
 pub fn spark(p: &Painter, r: Rect, values: &[f32], room: usize, t: f32, color: Color32) {
-    p.hline(r.x_range(), r.bottom(), Stroke::new(1.0_f32, LINE));
+    p.hline(r.x_range(), r.bottom(), Stroke::new(1.0_f32, pal().line));
     let step = r.width() / (room - 1) as f32;
     let at = |i: usize| pos2(r.right() - ((values.len() - i) as f32 - 2.0 + t) * step, r.bottom() - values[i].clamp(0.0, 1.0) * r.height());
     if values.len() > 1 {
@@ -283,9 +285,9 @@ pub fn spark(p: &Painter, r: Rect, values: &[f32], room: usize, t: f32, color: C
 /// Pilihan berderet, hanya satu yang aktif.
 pub fn segments<T: Copy + PartialEq>(ui: &Ui, at: Pos2, h: f32, id: &str, options: &[(T, &str)], value: &mut T, color: Color32) -> f32 {
     let p = ui.painter();
-    let widths: Vec<f32> = options.iter().map(|o| p.layout_no_wrap(o.1.to_owned(), text(13.0), INK).size().x + 24.0).collect();
+    let widths: Vec<f32> = options.iter().map(|o| p.layout_no_wrap(o.1.to_owned(), text(13.0), pal().ink).size().x + 24.0).collect();
     let total: f32 = widths.iter().sum();
-    rounded(p, Rect::from_min_size(at, vec2(total, h)), 9.0, SOFT, Stroke::NONE);
+    rounded(p, Rect::from_min_size(at, vec2(total, h)), 9.0, pal().soft, Stroke::NONE);
     // Latar pilihan digambar di bawah tulisan dan bergeser ke pilihan baru.
     let pill = p.add(Shape::Noop);
     let mut x = at.x;
@@ -301,9 +303,9 @@ pub fn segments<T: Copy + PartialEq>(ui: &Ui, at: Pos2, h: f32, id: &str, option
         if on {
             let [left, wide] = glide(ui.ctx(), ui.id().with((id, "pilihan")), [x - at.x, w], 0.2);
             let spot = Rect::from_min_size(pos2(at.x + left, at.y), vec2(wide, h)).shrink(3.0);
-            p.set(pill, egui::epaint::RectShape::new(spot, 7.0, PANEL, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside));
+            p.set(pill, egui::epaint::RectShape::new(spot, 7.0, pal().panel, Stroke::new(1.0_f32, pal().line), egui::StrokeKind::Inside));
         }
-        let ink = if on { color } else if resp.hovered() { INK } else { MUTED };
+        let ink = if on { color } else if resp.hovered() { pal().ink } else { pal().muted };
         center(p, r.center(), label, text(13.0), ink);
         focus_ring(ui, &resp, r.shrink(3.0));
         x += w;
@@ -319,13 +321,13 @@ pub fn row(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, on: boo
     let p = ui.painter();
     let (h, t) = (flow(ui, resp.id.with("sorot"), resp.hovered() && !on), flow(ui, resp.id, on));
     if h > 0.0 {
-        p.rect_filled(r.shrink2(vec2(6.0, 1.0)), 8, SIDE.gamma_multiply(h));
+        p.rect_filled(r.shrink2(vec2(6.0, 1.0)), 8, pal().hover.gamma_multiply(h));
     }
     if t > 0.0 {
-        p.rect_filled(r.shrink2(vec2(6.0, 1.0)), 8, color.gamma_multiply(0.08 * t));
+        p.rect_filled(r.shrink2(vec2(6.0, 1.0)), 8, color.gamma_multiply(0.9 * pal().tint * t));
     }
     if show_focus(ui, &resp) {
-        p.rect_stroke(r.shrink2(vec2(6.0, 1.0)), 8, Stroke::new(1.5_f32, INK), egui::StrokeKind::Inside);
+        p.rect_stroke(r.shrink2(vec2(6.0, 1.0)), 8, Stroke::new(1.5_f32, pal().ink), egui::StrokeKind::Inside);
     }
     resp
 }

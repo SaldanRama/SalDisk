@@ -1,7 +1,7 @@
 //! Uji aturan dan penghapusan pada folder tiruan. Jalankan dengan `cargo test`.
 //! `cargo test --release disk_asli -- --ignored --nocapture` memindai disk asli tanpa menghapus apa pun.
 
-use crate::clean::{self, Cleaner, Target};
+use crate::clean::{self, Cleaner, Target, Why};
 use crate::rules::{Classifier, Env, Level, Place, Rule};
 use crate::scan::{self, FileItem, ScanResult};
 use crate::ui::{App, Drive, Page};
@@ -230,7 +230,7 @@ fn penghapusan_permanen() {
     assert!(win::exists(&changed), "file yang berubah tidak dihapus");
     assert!(win::exists(&personal), "file pribadi tidak bisa dihapus permanen");
     assert_eq!((r.gone.len(), r.skipped.values().sum::<u64>()), (3, 4));
-    assert_eq!(r.skipped.get(clean::IN_USE), Some(&2));
+    assert_eq!(r.skipped.get(&Why::InUse), Some(&2));
     assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 3);
 }
 
@@ -265,7 +265,7 @@ fn junction_tidak_diikuti() {
     trap.written = win::stat(&victim).unwrap().written;
     let r = Cleaner::new(&c, None).delete(&[trap], &clean::Progress::default());
     assert!(r.gone.is_empty());
-    assert_eq!(r.skipped.get(clean::LINK), Some(&1), "{:?}", r.skipped);
+    assert_eq!(r.skipped.get(&Why::Link), Some(&1), "{:?}", r.skipped);
     assert!(win::exists(&victim));
     assert!(find(&f.scan(&c), &bait).is_none(), "pemindai tidak mengikuti junction");
     fs::remove_dir(dir).unwrap(); // hanya junction-nya
@@ -295,7 +295,7 @@ fn duplikat_dan_arsip() {
     // Bila yang disarankan untuk disimpan sudah hilang, salinannya tidak boleh ikut terhapus.
     fs::remove_file(&keep).unwrap();
     let r = Cleaner::new(&c, None).recycle(&[t], &clean::Progress::default());
-    assert_eq!(r.skipped.get(clean::LAST_COPY), Some(&1));
+    assert_eq!(r.skipped.get(&Why::LastCopy), Some(&1));
     assert!(win::exists(&copy));
 }
 
@@ -338,6 +338,8 @@ struct Robot {
     nodes: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
     /// Kapan aplikasi minta digambar lagi.
     next: Duration,
+    /// Semua tulisan yang tergambar di layar.
+    drawn: Vec<String>,
 }
 
 impl Robot {
@@ -346,12 +348,26 @@ impl Robot {
         let app = &mut self.app;
         let out = self.ctx.run(egui::RawInput { screen_rect, events, focused: true, ..Default::default() }, |ctx| app.frame(ctx));
         self.next = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        fn texts(s: &egui::Shape, into: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => into.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, into)),
+                _ => {}
+            }
+        }
+        self.drawn.clear();
+        out.shapes.iter().for_each(|s| texts(&s.shape, &mut self.drawn));
         self.nodes = out.platform_output.accesskit_update.map(|u| u.nodes).unwrap_or_default();
     }
 
     fn node(&self, name: &str) -> Option<&(egui::accesskit::NodeId, egui::accesskit::Node)> {
         let find = |test: &dyn Fn(&str) -> bool| self.nodes.iter().find(|(_, n)| n.label().is_some_and(test) && !n.is_disabled());
         find(&|l| l == name).or_else(|| find(&|l| l.starts_with(name)))
+    }
+
+    /// Tulisan di layar beserta nama tombol untuk pembaca layar.
+    fn words(&self) -> Vec<String> {
+        self.drawn.iter().cloned().chain(self.nodes.iter().filter_map(|n| n.1.label().map(str::to_string))).collect()
     }
 
     fn click(&mut self, name: &str) {
@@ -392,7 +408,7 @@ fn animasi_berhenti_sendiri() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         app.setup(&ctx);
-        let mut r = Robot { app, ctx, nodes: vec![], next: Duration::ZERO };
+        let mut r = Robot { app, ctx, nodes: vec![], next: Duration::ZERO, drawn: vec![] };
         let calm = |r: &mut Robot, what: &str| {
             let (t, mut n) = (Instant::now(), 0);
             while r.next < Duration::from_millis(500) || !r.app.perf.settled() {
@@ -411,8 +427,8 @@ fn animasi_berhenti_sendiri() {
         for page in ["Aman dihapus", "Periksa dulu", "Peta folder", "Riwayat hapus", "Startup", "Kesehatan", "Jadwal bersih", "Ringkasan"] {
             r.click(page);
             let n = calm(&mut r, page);
-            // Memindahkan mouse dan menggambar hasil bacaan tetap butuh beberapa gambar.
-            assert!(if animate { n > 5 } else { n < 5 || ["Startup", "Kesehatan"].contains(&page) }, "{page}: {n} gambar");
+            // Memindahkan mouse dan menggambar hasil bacaan (termasuk pratinjau) tetap butuh beberapa gambar.
+            assert!(if animate { n > 5 } else { n < 5 || ["Startup", "Kesehatan", "Periksa dulu"].contains(&page) }, "{page}: {n} gambar");
         }
         // Masuk dan keluar folder di peta sambil kotaknya masih bergerak.
         r.click("Peta folder");
@@ -445,11 +461,11 @@ fn tampilan_dari_awal_sampai_hapus() {
     let log = f.path(r"riwayat.txt");
 
     let drive = Drive { root: f.root.clone(), label: "Uji".into(), total: 1 << 40, free: 1 << 39, on: true };
-    let app = App::new(f.env.clone(), log.clone(), vec![drive], fake_hives::<1>(&f));
+    let mut app = App::new(f.env.clone(), log.clone(), vec![drive], fake_hives::<1>(&f));
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     assert!(app.setup(&ctx));
-    let mut r = Robot { app, ctx, nodes: vec![], next: Duration::ZERO };
+    let mut r = Robot { app, ctx, nodes: vec![], next: Duration::ZERO, drawn: vec![] };
     r.frame(vec![]);
     r.frame(vec![]);
     assert!(r.node("Aman dihapus").is_none(), "halaman hasil terkunci sebelum pindai");
@@ -503,6 +519,7 @@ fn tampilan_dari_awal_sampai_hapus() {
     let last = find(s, &two).unwrap();
     assert!(last.level == Level::Review && last.dup_of.is_none());
     fs::remove_file(&log).unwrap_or_else(|_| panic!("riwayat tidak ditulis"));
+    crate::growth::clear(&f.root); // catatan pindaian ditulis sesudah folder diukur
     assert_eq!(s.tree.dirs[0].size, walk(Path::new(&f.root)), "ukuran folder mengikuti penghapusan");
 
     // File sistem tidak punya centang maupun tombol hapus.
@@ -727,11 +744,11 @@ fn halaman_performa() {
     let save = f.make(r"Users\budi\AppData\Roaming\Contoh Aplikasi\simpanan.dat", 1, b"x");
     let log = f.path(r"atur\riwayat.txt");
 
-    let app = App::new(f.env.clone(), log.clone(), vec![], h.clone());
+    let mut app = App::new(f.env.clone(), log.clone(), vec![], h.clone());
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     assert!(app.setup(&ctx));
-    let mut r = Robot { app, ctx, nodes: vec![], next: Duration::ZERO };
+    let mut r = Robot { app, ctx, nodes: vec![], next: Duration::ZERO, drawn: vec![] };
     let settle = |r: &mut Robot| {
         for _ in 0..500 {
             r.frame(vec![]);
@@ -847,4 +864,335 @@ fn tutup_program() {
         std::thread::sleep(Duration::from_secs(2));
         assert!(child.try_wait().unwrap().is_some(), "belum menutup, paksa = {force}");
     }
+}
+
+// ---------------------------------------------------------------- pindah drive
+
+/// File berpindah langsung ke folder tujuan dengan isi dan tanggal yang sama; aslinya baru hilang setelah salinannya utuh.
+#[test]
+fn file_pindah_drive() {
+    let f = Fake::new();
+    let c = Classifier::new(f.env.clone());
+    let data: Vec<u8> = (0..BIG).map(|i| (i % 251) as u8).collect();
+    let film = f.make(r"Users\budi\Videos\liburan\film.mp4", 900, &data);
+    let other = f.make(r"Users\budi\Videos\liburan\lain.mp4", 900, &vec![9; BIG]);
+    let open = f.make(r"Users\budi\Videos\liburan\terbuka.mp4", 900, &vec![8; BIG]);
+    let app = f.make(r"Program Files\App\besar.bin", 900, &vec![7; BIG]);
+    let s = f.scan(&c);
+    let root = f.path(r"tujuan\Arsip");
+    let old = win::stat(&film).unwrap();
+    let place = |p: &str| format!(r"{root}\{}", p.rsplit_once('\\').unwrap().1);
+    // Nama yang sudah terpakai di tujuan tidak pernah ditimpa.
+    fs::create_dir_all(&root).unwrap();
+    fs::write(place(&other), b"milik orang lain").unwrap();
+
+    let items: Vec<Target> = [&film, &other, &open, &app].iter().map(|p| target(&s, p)).collect();
+    let held = OpenOptions::new().read(true).share_mode(0).open(&open).unwrap();
+    let log = f.path("riwayat.txt");
+    let p = clean::Progress::default();
+    let r = Cleaner::new(&c, Some(log.clone())).relocate(&items, &root, &p);
+    drop(held);
+    assert_eq!((r.gone.len(), r.bytes), (2, 2 * BIG as u64));
+    assert!(r.skipped.contains_key(&Why::InUse) && r.skipped.contains_key(&Why::NotAllowed), "{:?}", r.skipped);
+    assert!(!win::exists(&film) && !win::exists(&other) && win::exists(&open) && win::exists(&app));
+    let new = win::stat(&place(&film)).unwrap();
+    assert!(fs::read(place(&film)).unwrap() == data && (new.written, new.created) == (old.written, old.created));
+    assert_eq!(fs::read(place(&other)).unwrap(), b"milik orang lain");
+    assert_eq!(fs::read(place(&other).replace("lain.mp4", "lain (2).mp4")).unwrap().len(), BIG);
+    assert!(!win::exists(&place(&open)) && !win::exists(&place(&app)));
+    assert_eq!(p.bytes.load(Ordering::Relaxed), p.size.load(Ordering::Relaxed));
+    let log = fs::read_to_string(&log).unwrap();
+    assert!(log.contains(&format!("\tdipindah\t{BIG}\t{film} → ")), "{log}");
+
+    // Dibatalkan: aslinya tetap, dan tidak ada salinan yang tertinggal.
+    let p = clean::Progress::default();
+    let before = walk(Path::new(&root));
+    p.cancel.store(true, Ordering::Relaxed);
+    assert!(Cleaner::new(&c, None).relocate(&items[2..3], &root, &p).gone.is_empty() && win::exists(&open));
+    assert_eq!(walk(Path::new(&root)), before);
+
+    // Folder tujuan yang baru dibuat tidak disisakan bila tidak ada yang pindah.
+    let held = OpenOptions::new().read(true).share_mode(0).open(&open).unwrap();
+    let none = f.path("tujuan baru");
+    assert!(Cleaner::new(&c, None).relocate(&items[2..3], &none, &clean::Progress::default()).gone.is_empty() && !win::exists(&none));
+    drop(held);
+}
+
+/// Program pindah dan kembali: alamat lamanya selalu berisi file yang sama, termasuk setelah terputus di tengah.
+#[test]
+fn program_pindah_dan_kembali() {
+    use crate::{programs, relocate};
+    let f = Fake::new();
+    let h = fake_hives::<5>(&f);
+    let (u, _) = (h.user)().create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Contoh").unwrap();
+    let home = f.path(r"Users\budi\AppData\Local\Programs\Contoh");
+    for (k, v) in [("DisplayName", "Contoh"), ("UninstallString", r"C:\Windows\System32\rundll32.exe"), ("InstallLocation", &home)] {
+        u.set_value(k, &v).unwrap();
+    }
+    let exe = f.make(r"Users\budi\AppData\Local\Programs\Contoh\contoh.exe", 30, &vec![3; 300_000]);
+    let deep = f.make(r"Users\budi\AppData\Local\Programs\Contoh\data\a\b.bin", 30, &vec![4; 5 << 20]);
+    let locked = f.make(r"Users\budi\AppData\Local\Programs\Contoh\baca saja.txt", 30, b"x");
+    let mut ro = fs::metadata(&locked).unwrap().permissions();
+    ro.set_readonly(true);
+    fs::set_permissions(&locked, ro).unwrap();
+    let dates = win::stat(&deep).unwrap();
+    let (dir, log) = (f.path("atur"), f.path("riwayat.txt"));
+    let root = f.path("drive") + "\\";
+    fs::create_dir_all(&root).unwrap();
+
+    let all = programs::list(&h);
+    let p = all.iter().find(|p| p.title == "Contoh").unwrap();
+    assert_eq!(p.folder.as_deref(), Some(home.as_str()));
+    assert!(relocate::blocked(p, &all, &f.env, &h).is_none());
+    // Program yang memasang layanan tidak boleh pindah.
+    let (svc, _) = (h.machine)().create_subkey(r"SYSTEM\CurrentControlSet\Services\ContohSvc").unwrap();
+    svc.set_value("ImagePath", &format!("\"{exe}\" --layanan")).unwrap();
+    assert!(relocate::blocked(p, &all, &f.env, &h).is_some());
+    (h.machine)().delete_subkey_all(r"SYSTEM\CurrentControlSet\Services\ContohSvc").unwrap();
+
+    let same = || {
+        let d = win::stat(&deep).unwrap();
+        fs::read(&exe).unwrap() == vec![3; 300_000] && fs::read(&deep).unwrap().len() == 5 << 20 && d.written == dates.written && fs::read(&locked).is_ok()
+    };
+    let go = || relocate::relocate(&home, &root, &f.env.local, false, &dir, &log, &clean::Progress::default());
+    // Sedang dipakai: tidak ada yang berubah.
+    let held = OpenOptions::new().read(true).share_mode(0).open(&deep).unwrap();
+    assert!(go().is_err());
+    drop(held);
+    assert!(same() && win::junction_target(&home).is_none() && relocate::list(&dir).is_empty());
+    assert_eq!(walk(Path::new(&root)), 0, "salinan yang gagal tidak tertinggal");
+
+    let size = go().unwrap();
+    assert_eq!(size, 300_000 + (5 << 20) + 1);
+    let moved = relocate::list(&dir);
+    assert_eq!(moved.len(), 1);
+    assert!(same() && win::junction_target(&home).as_deref() == Some(moved[0].to.as_str()) && moved[0].to.starts_with(&root));
+    assert!(!win::exists(&format!("{home}.saldisk-lama")));
+    assert_eq!(programs::measured(p, &all, &f.env), Some(size), "ukurannya tetap terbaca lewat alamat lama");
+    fs::write(format!(r"{home}\baru.txt"), b"ditulis setelah pindah").unwrap();
+
+    relocate::bring_back(&moved[0], &dir, &log, &clean::Progress::default()).unwrap();
+    assert!(same() && win::junction_target(&home).is_none() && win::exists(&format!(r"{home}\baru.txt")));
+    assert!(relocate::list(&dir).is_empty() && !win::exists(&moved[0].to));
+
+    // Terputus setelah nama lama diganti tetapi tautannya belum jadi.
+    let to = moved[0].to.clone();
+    fs::create_dir_all(format!(r"{to}\data")).unwrap();
+    fs::write(format!(r"{to}\contoh.exe"), b"setengah").unwrap();
+    win::rename(&home, &format!("{home}.saldisk-lama")).unwrap();
+    relocate::pretend(&dir, &home, &to, false);
+    relocate::recover(&dir);
+    assert!(same() && !win::exists(&to) && relocate::list(&dir).is_empty());
+
+    // Terputus setelah tautannya jadi: pemindahan dianggap selesai dan sisanya dibereskan.
+    go().unwrap();
+    fs::create_dir_all(format!(r"{home}.saldisk-lama\sisa")).unwrap();
+    relocate::pretend(&dir, &home, &to, false);
+    relocate::recover(&dir);
+    assert!(same() && relocate::list(&dir).len() == 1 && !win::exists(&format!("{home}.saldisk-lama")));
+
+    // Terputus saat mengembalikan, setelah tautannya dilepas.
+    assert!(win::remove_empty_dir(&home));
+    fs::create_dir_all(format!(r"{home}.saldisk-baru")).unwrap();
+    relocate::pretend(&dir, &home, &to, true);
+    relocate::recover(&dir);
+    assert!(same() && relocate::list(&dir).len() == 1 && !win::exists(&format!("{home}.saldisk-baru")));
+
+    // Folder berisi tautan atau driver ditolak.
+    let m = relocate::list(&dir).remove(0);
+    relocate::bring_back(&m, &dir, &log, &clean::Progress::default()).unwrap();
+    f.make(r"Users\budi\AppData\Local\Programs\Contoh\alat.sys", 1, b"x");
+    assert_eq!(go().err(), Some(Why::HasDriver));
+    fs::remove_file(format!(r"{home}\alat.sys")).unwrap();
+    win::make_junction(&format!(r"{home}\tautan"), &f.env.windows).unwrap();
+    assert_eq!(go().err(), Some(Why::HasLinks));
+    fs::remove_dir(format!(r"{home}\tautan")).unwrap();
+    assert!(same());
+    drop_key(5);
+}
+
+/// Pindah dan kembali antara dua drive sungguhan. SALDISK_ASAL: folder program yang akan disalin dulu ke folder uji,
+/// SALDISK_EXE: program di dalamnya yang dijalankan dengan --version, SALDISK_DRIVE: drive tujuannya.
+#[test]
+#[ignore]
+fn pindah_antar_drive() {
+    use crate::relocate;
+    let var = |n: &str| std::env::var(n).unwrap();
+    let f = Fake::new();
+    let (home, root) = (f.path(r"Program Files\Contoh"), var("SALDISK_DRIVE"));
+    let copied = std::process::Command::new("robocopy").args([&var("SALDISK_ASAL"), &home, "/E", "/NFL", "/NDL", "/NJH"]).output().unwrap();
+    assert!(copied.status.code().unwrap() < 8);
+    let run = || String::from_utf8(std::process::Command::new(format!(r"{home}\{}", var("SALDISK_EXE"))).arg("--version").output().unwrap().stdout).unwrap();
+    let (before, size) = (run(), walk(Path::new(&home)));
+    let (dir, log) = (f.path("atur"), f.path("riwayat.txt"));
+    let guard = Env::real().unwrap().local;
+    let t = Instant::now();
+    let moved = relocate::relocate(&home, &root, &guard, false, &dir, &log, &clean::Progress::default());
+    println!("pindah {:?} {:.1?}, izin {:?}", moved, t.elapsed(), relocate::list(&dir).first().map(|m| win::read_access(&m.to, false)));
+    let m = relocate::list(&dir).remove(0);
+    println!("{} -> {}", m.from, m.to);
+    assert!(!before.is_empty() && run() == before && moved == Ok(size));
+    assert!(m.to.starts_with(&root) && win::drive_space(&m.to).0 == win::drive_space(&root).0);
+    let t = Instant::now();
+    relocate::bring_back(&m, &dir, &log, &clean::Progress::default()).unwrap();
+    println!("kembali {:.1?}", t.elapsed());
+    assert!(run() == before && win::junction_target(&home).is_none() && walk(Path::new(&home)) == size && !win::exists(&m.to));
+
+    // File besar: dibatalkan di tengah, lalu benar-benar dipindah.
+    let c = Classifier::new(f.env.clone());
+    let film = f.make(r"Users\budi\Videos\film.mp4", 900, &vec![5; 600 << 20]);
+    let items = [target(&f.scan(&c), &film)];
+    let dest = clean::moved_home(&root, &film);
+    let there = format!(r"{dest}\film.mp4");
+    let p = clean::Progress::default();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while p.bytes.load(Ordering::Relaxed) == 0 {
+                std::thread::yield_now();
+            }
+            p.cancel.store(true, Ordering::Relaxed);
+        });
+        assert!(Cleaner::new(&c, None).relocate(&items, &dest, &p).gone.is_empty());
+    });
+    assert!(win::exists(&film) && !win::exists(&there), "tidak ada salinan setengah jadi");
+    let t = Instant::now();
+    let r = Cleaner::new(&c, None).relocate(&items, &dest, &clean::Progress::default());
+    println!("600 MB dalam {:.1?}", t.elapsed());
+    assert!(r.gone.len() == 1 && !win::exists(&film) && win::stat(&there).unwrap().size == 600 << 20);
+    fs::remove_file(&there).unwrap();
+    win::remove_empty_dir(&dest);
+}
+
+/// Program asli mana yang bisa dipindah, dan alasannya bila tidak. Hanya membaca.
+#[test]
+#[ignore]
+fn program_asli() {
+    use crate::{programs, relocate, startup::Hives};
+    let env = Env::real().unwrap();
+    let h = Hives::real(&format!(r"{}\SalDisk", env.local));
+    let all = programs::list(&h);
+    for p in all.iter().filter(|p| p.folder.is_some()) {
+        let why = relocate::blocked(p, &all, &env, &h);
+        println!("{:<44.44} {:<9} {}", p.title, why.map_or(if relocate::needs_admin(p, &env) { "admin" } else { "BISA" }, |_| "tidak"), why.unwrap_or(p.folder.as_deref().unwrap()));
+    }
+}
+
+/// Windows membuat gambar kecil, dan pratinjau tidak mengubah tanggal terakhir dibuka.
+#[test]
+fn pratinjau_gambar() {
+    let f = Fake::new();
+    let mut bmp = vec![0u8; 54 + 200 * 100 * 3];
+    bmp[..2].copy_from_slice(b"BM");
+    for (at, v) in [(2, bmp.len() as u32), (10, 54), (14, 40), (18, 200), (22, 100), (26, 1 | 24 << 16)] {
+        bmp[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    for px in bmp[54..].chunks_exact_mut(3) {
+        px.copy_from_slice(&[10, 120, 230]); // biru, hijau, merah
+    }
+    let p = f.make(r"Users\budi\Pictures\a.bmp", 400, &bmp);
+    let seen = win::stat(&p).unwrap().accessed;
+    let _com = win::Com::new();
+    let (w, h, px) = win::thumbnail(&p, 256).unwrap();
+    assert!(w >= h && px.len() == w * h * 4);
+    let mid = (h / 2 * w + w / 2) * 4;
+    let near = |a: u8, b: i32| (a as i32 - b).abs() < 12;
+    assert!(near(px[mid], 230) && near(px[mid + 1], 120) && near(px[mid + 2], 10) && px[mid + 3] == 255, "{:?}", &px[mid..mid + 4]);
+    assert_eq!(win::stat(&p).unwrap().accessed, seen);
+    let odd = f.make(r"Users\budi\Documents\a.qqq", 1, b"bukan gambar");
+    assert!(win::thumbnail(&odd, 256).is_none());
+}
+
+/// Semua halaman dalam bahasa Inggris tidak menyisakan kata Indonesia, dan tombol pemindahan bekerja dari layar.
+#[test]
+fn bahasa_inggris_dan_pindah_dari_layar() {
+    use crate::{lang, settings::{Settings, Theme}, ui::Room};
+    lang::set(lang::Lang::En);
+    let f = Fake::new();
+    f.make(r"Users\budi\AppData\Local\Temp\a.tmp", 10, &vec![1; 2 << 20]);
+    let film = f.make(r"Users\budi\Documents\clip.mp4", 900, &vec![5; BIG]);
+    f.make(r"Users\budi\Downloads\setup.exe", 900, &vec![6; BIG]);
+    f.make(r"Windows\System32\a.bin", 900, &vec![4; BIG]);
+    let root = f.path("drive") + "\\";
+    fs::create_dir_all(&root).unwrap();
+    let drive = Drive { root: f.root.clone(), label: "Test".into(), total: 1 << 40, free: 1 << 39, on: true };
+    let mut app = App::new(f.env.clone(), f.path(r"atur\log.txt"), vec![drive], fake_hives::<6>(&f));
+    app.elsewhere = vec![Room { root: root.clone(), label: "Spare".into(), ..Room::default() }];
+    app.animate = false;
+    app.intro = Some(0);
+    app.settings.look = Theme::Dark;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    app.setup(&ctx);
+    let mut r = Robot { app, ctx, nodes: vec![], next: Duration::ZERO, drawn: vec![] };
+    let mut bad: Vec<String> = vec![];
+    let mut look = |r: &mut Robot| {
+        for _ in 0..200 {
+            r.frame(vec![]);
+            if r.app.perf.settled() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        const WORDS: [&str; 34] = [
+            "yang", "dan", "tidak", "untuk", "dari", "dengan", "bisa", "belum", "sudah", "hapus", "dihapus", "pindai", "aman", "semua", "buka", "kosong", "periksa", "anda",
+            "ini", "itu", "akan", "folder-folder", "drive ini", "bersihkan", "riwayat", "ringkasan", "pengaturan", "jadwal", "kesehatan", "lanjut", "lewati", "kembali", "dipakai", "sekarang",
+        ];
+        for s in r.words() {
+            let hit = s.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|w| WORDS.contains(&w));
+            if hit && !s.contains('\\') && s != "Bahasa Indonesia" {
+                bad.push(s);
+            }
+        }
+    };
+    r.frame(vec![]);
+    for _ in 0..4 {
+        look(&mut r);
+        r.click("Next");
+    }
+    look(&mut r);
+    r.click("Scan now");
+    look(&mut r);
+    r.wait();
+    // Halaman Health disusun di thread lain, yang saat diuji selalu berbahasa Indonesia.
+    for page in ["Safe to delete", "Possibly unused", "Review first", "Protected", "Folder map", "What grew?", "Deletion history", "Startup", "Load monitor", "Uninstall programs", "Cleanup schedule", "Settings", "Overview"] {
+        r.click(page);
+        look(&mut r);
+    }
+    r.click("Safe to delete");
+    r.click("Clean up");
+    look(&mut r);
+    r.click("Cancel");
+
+    r.click("Review first");
+    r.click("Select clip.mp4");
+    r.click("To another drive");
+    look(&mut r);
+    assert!(r.app.dialog.as_ref().is_some_and(|d| d.drives.len() == 1 && d.drives[0].fits));
+    let dest = |r: &Robot| r.app.dialog.as_ref().map(|d| (d.drives[0].dest.clone(), d.problem)).unwrap();
+    assert_eq!(dest(&r), (format!("{root}Moved from C"), ""));
+    // Folder di luar drive tujuan ditolak dengan alasan; folder di dalamnya dipakai.
+    let mine = f.path(r"drive\Arsip\Film");
+    fs::create_dir_all(&mine).unwrap();
+    r.app.picked(&f.path("Users"));
+    look(&mut r);
+    assert!(dest(&r).0.ends_with("Moved from C") && !dest(&r).1.is_empty());
+    r.app.picked(&mine);
+    look(&mut r);
+    assert_eq!(dest(&r), (mine.clone(), ""));
+    // Tinggi dialog berubah setelah penjelasannya hilang, jadi tombolnya baru diam di gambar berikutnya.
+    look(&mut r);
+    r.click("Move");
+    look(&mut r);
+    r.wait();
+    look(&mut r);
+    assert!(!win::exists(&film) && win::exists(&format!(r"{mine}\clip.mp4")) && !win::exists(&format!("{root}Moved from C")));
+    assert_eq!(Settings::load(&f.path("atur")).folders, [mine]);
+    r.click("Done");
+    r.click("Deletion history");
+    look(&mut r);
+    bad.sort();
+    bad.dedup();
+    lang::set(lang::Lang::Id);
+    drop_key(6);
+    assert!(bad.is_empty(), "belum diterjemahkan: {bad:#?}");
 }

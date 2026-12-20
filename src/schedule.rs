@@ -68,7 +68,7 @@ pub fn xml(program: &str, every_days: u32, today: [u16; 6]) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Membersihkan cache yang dipilih di SalDisk.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>{}</Description></RegistrationInfo>
   <Triggers><CalendarTrigger><StartBoundary>{y:04}-{m:02}-{d:02}T12:00:00</StartBoundary><ScheduleByDay><DaysInterval>{every_days}</DaysInterval></ScheduleByDay></CalendarTrigger></Triggers>
   <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
@@ -81,6 +81,7 @@ pub fn xml(program: &str, every_days: u32, today: [u16; 6]) -> String {
   </Settings>
   <Actions Context="Author"><Exec><Command>{}</Command><Arguments>{ARG}</Arguments></Exec></Actions>
 </Task>"#,
+        t!("Membersihkan cache yang dipilih di SalDisk.", "Cleans the caches picked in SalDisk."),
         escape(program)
     )
 }

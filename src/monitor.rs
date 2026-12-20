@@ -109,10 +109,10 @@ impl Sampler {
 fn title(name: &str, path: &str) -> String {
     let stem = name.strip_suffix(".exe").unwrap_or(name);
     match stem.to_lowercase().as_str() {
-        "svchost" => return "Layanan Windows".into(),
-        "system" => return "Inti Windows".into(),
-        "memory compression" => return "Kompresi memori Windows".into(),
-        "dwm" => return "Tampilan Windows".into(),
+        "svchost" => return t!("Layanan Windows", "Windows services").into(),
+        "system" => return t!("Inti Windows", "Windows kernel").into(),
+        "memory compression" => return t!("Kompresi memori Windows", "Windows memory compression").into(),
+        "dwm" => return t!("Tampilan Windows", "Windows desktop display").into(),
         "msmpeng" => return "Antivirus Microsoft Defender".into(),
         _ => {}
     }

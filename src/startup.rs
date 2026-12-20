@@ -1,6 +1,7 @@
 //! Program dan layanan yang jalan sendiri saat Windows menyala. Mematikannya memakai tanda yang sama dengan
 //! Task Manager, jadi tidak ada entri yang dihapus dan semuanya bisa dinyalakan lagi.
 
+use crate::rules::{pick, Both};
 use crate::{sys, win};
 use std::collections::HashSet;
 use winreg::enums::*;
@@ -71,16 +72,16 @@ const STORE: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows
 const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
 const SERVICES: &str = r"SYSTEM\CurrentControlSet\Services";
 
-const LATER: &str = "Program tetap bisa dibuka sendiri kapan saja.";
-const SYNC: &str = "Sinkronisasi berhenti sampai Anda membuka programnya.";
-const LICENSE: &str = "Memeriksa lisensi. Program yang memakainya bisa gagal dibuka bila layanan ini tidak berjalan.";
-const BROWSER_UPDATE: &str = "Memasang pembaruan keamanan browser. Bebannya kecil.";
-const DRIVER: &str = "Bagian dari driver. Fungsi perangkat bisa berkurang bila dimatikan.";
-const SECURITY: &str = "Melindungi komputer. Tidak bisa dimatikan dari sini.";
-const UPDATER: &str = "Hanya memeriksa pembaruan. Anda tetap bisa memperbarui dari programnya.";
+const LATER: Both = ("Program tetap bisa dibuka sendiri kapan saja.", "You can still open the program yourself at any time.");
+const SYNC: Both = ("Sinkronisasi berhenti sampai Anda membuka programnya.", "Syncing pauses until you open the program.");
+const LICENSE: Both = ("Memeriksa lisensi. Program yang memakainya bisa gagal dibuka bila layanan ini tidak berjalan.", "Checks licenses. Programs that rely on it may fail to open when this service is not running.");
+const BROWSER_UPDATE: Both = ("Memasang pembaruan keamanan browser. Bebannya kecil.", "Installs browser security updates. It is light.");
+const DRIVER: Both = ("Bagian dari driver. Fungsi perangkat bisa berkurang bila dimatikan.", "Part of a driver. The device may lose features if you turn it off.");
+const SECURITY: Both = ("Melindungi komputer. Tidak bisa dimatikan dari sini.", "Protects the computer. Cannot be turned off from here.");
+const UPDATER: Both = ("Hanya memeriksa pembaruan. Anda tetap bisa memperbarui dari programnya.", "Only checks for updates. You can still update from the program itself.");
 
 /// Potongan nama (huruf kecil) dan penjelasannya. Yang lebih dulu cocok yang dipakai.
-static KNOWN: &[(&str, Advice, &str)] = {
+static KNOWN: &[(&str, Advice, Both)] = {
     use Advice::*;
     &[
         ("securityhealth", Locked, SECURITY),
@@ -114,38 +115,38 @@ static KNOWN: &[(&str, Advice, &str)] = {
         ("flexnet", Keep, LICENSE),
         ("adsklicensing", Keep, LICENSE),
         ("psi_svc", Keep, LICENSE),
-        ("vanguard", Depends, "Anti-curang untuk Valorant dan game Riot. Game itu tidak bisa dimainkan selama ini mati, dan komputer perlu dinyalakan ulang setelah mengaktifkannya lagi."),
+        ("vanguard", Depends, ("Anti-curang untuk Valorant dan game Riot. Game itu tidak bisa dimainkan selama ini mati, dan komputer perlu dinyalakan ulang setelah mengaktifkannya lagi.", "Anti-cheat for Valorant and Riot games. Those games cannot be played while this is off, and the computer must be restarted after turning it back on.")),
         ("onedrive", Depends, SYNC),
         ("dropbox", Depends, SYNC),
         ("googledrive", Depends, SYNC),
-        ("cloudflare", Depends, "VPN dan DNS Cloudflare tidak tersambung otomatis sampai Anda membukanya."),
-        ("rainmeter", Depends, "Widget di desktop tidak muncul sampai Rainmeter dibuka."),
-        ("lively", Depends, "Wallpaper animasi tidak berjalan sampai Lively dibuka."),
-        ("steelseries", Depends, "Pengaturan lampu, makro, dan suara perangkat SteelSeries tidak diterapkan sampai programnya dibuka."),
-        ("logitech", Depends, "Pengaturan khusus mouse dan keyboard Logitech tidak diterapkan sampai programnya dibuka."),
-        ("razer", Depends, "Pengaturan khusus perangkat Razer tidak diterapkan sampai programnya dibuka."),
-        ("lenovo", Depends, "Dipakai untuk pengaturan baterai, tombol khusus, dan pembaruan driver Lenovo."),
-        ("vantage", Depends, "Dipakai untuk pengaturan baterai, tombol khusus, dan pembaruan driver Lenovo."),
-        ("apple mobile device", Depends, "Diperlukan saat menghubungkan iPhone atau iPad dengan kabel."),
-        ("sharemouse", Depends, "Berbagi mouse antar komputer tidak berjalan sampai programnya dibuka."),
-        ("camoservice", Depends, "Kamera ponsel sebagai webcam tidak tersedia sampai Camo dibuka."),
-        ("camostudio", Depends, "Kamera ponsel sebagai webcam tidak tersedia sampai Camo dibuka."),
+        ("cloudflare", Depends, ("VPN dan DNS Cloudflare tidak tersambung otomatis sampai Anda membukanya.", "Cloudflare VPN and DNS do not connect until you open it.")),
+        ("rainmeter", Depends, ("Widget di desktop tidak muncul sampai Rainmeter dibuka.", "Desktop widgets do not appear until you open Rainmeter.")),
+        ("lively", Depends, ("Wallpaper animasi tidak berjalan sampai Lively dibuka.", "Animated wallpaper does not run until you open Lively.")),
+        ("steelseries", Depends, ("Pengaturan lampu, makro, dan suara perangkat SteelSeries tidak diterapkan sampai programnya dibuka.", "Lighting, macros and sound settings of SteelSeries devices are not applied until you open the program.")),
+        ("logitech", Depends, ("Pengaturan khusus mouse dan keyboard Logitech tidak diterapkan sampai programnya dibuka.", "Custom Logitech mouse and keyboard settings are not applied until you open the program.")),
+        ("razer", Depends, ("Pengaturan khusus perangkat Razer tidak diterapkan sampai programnya dibuka.", "Custom Razer device settings are not applied until you open the program.")),
+        ("lenovo", Depends, ("Dipakai untuk pengaturan baterai, tombol khusus, dan pembaruan driver Lenovo.", "Used for battery settings, special keys and Lenovo driver updates.")),
+        ("vantage", Depends, ("Dipakai untuk pengaturan baterai, tombol khusus, dan pembaruan driver Lenovo.", "Used for battery settings, special keys and Lenovo driver updates.")),
+        ("apple mobile device", Depends, ("Diperlukan saat menghubungkan iPhone atau iPad dengan kabel.", "Needed when you connect an iPhone or iPad by cable.")),
+        ("sharemouse", Depends, ("Berbagi mouse antar komputer tidak berjalan sampai programnya dibuka.", "Mouse sharing between computers does not work until you open the program.")),
+        ("camoservice", Depends, ("Kamera ponsel sebagai webcam tidak tersedia sampai Camo dibuka.", "Your phone is not available as a webcam until you open Camo.")),
+        ("camostudio", Depends, ("Kamera ponsel sebagai webcam tidak tersedia sampai Camo dibuka.", "Your phone is not available as a webcam until you open Camo.")),
         ("appleinc.icloud", Depends, SYNC),
-        ("translucenttb", Depends, "Taskbar kembali ke warna biasa sampai TranslucentTB dibuka."),
-        ("crossdevice", Depends, "Menghubungkan ponsel ke Windows. Matikan bila Anda tidak memakai Phone Link."),
-        ("cowork", Depends, "Dipakai aplikasi Claude untuk menjalankan tugas di ruang terpisah."),
-        ("gameinput", Keep, "Dukungan gamepad untuk game."),
-        ("xboxservice", Keep, "Dukungan gamepad untuk game."),
-        ("redis", Depends, "Server database untuk pemrograman. Proyek yang memakainya perlu Redis dinyalakan sendiri."),
-        ("mysql", Depends, "Server database untuk pemrograman. Proyek yang memakainya perlu MySQL dinyalakan sendiri."),
-        ("postgres", Depends, "Server database untuk pemrograman. Proyek yang memakainya perlu PostgreSQL dinyalakan sendiri."),
-        ("docker", Depends, "Docker baru berjalan saat Anda membukanya."),
-        ("epson", Depends, "Pemantau tinta dan status printer Epson. Mencetak biasanya tetap bisa."),
-        ("epltarget", Depends, "Pemantau tinta dan status printer Epson. Mencetak biasanya tetap bisa."),
-        ("eppccmon", Depends, "Pemantau tinta dan status printer Epson. Mencetak biasanya tetap bisa."),
-        ("bonjour", Depends, "Menemukan perangkat di jaringan, misalnya printer AirPrint. Dipakai iTunes dan sebagian program Adobe."),
-        ("send to onenote", Optional, "Ikon OneNote di dekat jam. OneNote tetap bisa dibuka seperti biasa."),
-        ("onenote", Optional, "Ikon OneNote di dekat jam. OneNote tetap bisa dibuka seperti biasa."),
+        ("translucenttb", Depends, ("Taskbar kembali ke warna biasa sampai TranslucentTB dibuka.", "The taskbar returns to its normal color until you open TranslucentTB.")),
+        ("crossdevice", Depends, ("Menghubungkan ponsel ke Windows. Matikan bila Anda tidak memakai Phone Link.", "Connects your phone to Windows. Turn it off if you do not use Phone Link.")),
+        ("cowork", Depends, ("Dipakai aplikasi Claude untuk menjalankan tugas di ruang terpisah.", "Used by the Claude app to run tasks in an isolated space.")),
+        ("gameinput", Keep, ("Dukungan gamepad untuk game.", "Gamepad support for games.")),
+        ("xboxservice", Keep, ("Dukungan gamepad untuk game.", "Gamepad support for games.")),
+        ("redis", Depends, ("Server database untuk pemrograman. Proyek yang memakainya perlu Redis dinyalakan sendiri.", "A database server for development. Projects that use it need you to start Redis yourself.")),
+        ("mysql", Depends, ("Server database untuk pemrograman. Proyek yang memakainya perlu MySQL dinyalakan sendiri.", "A database server for development. Projects that use it need you to start MySQL yourself.")),
+        ("postgres", Depends, ("Server database untuk pemrograman. Proyek yang memakainya perlu PostgreSQL dinyalakan sendiri.", "A database server for development. Projects that use it need you to start PostgreSQL yourself.")),
+        ("docker", Depends, ("Docker baru berjalan saat Anda membukanya.", "Docker only runs once you open it.")),
+        ("epson", Depends, ("Pemantau tinta dan status printer Epson. Mencetak biasanya tetap bisa.", "Monitors ink and status of Epson printers. Printing usually still works.")),
+        ("epltarget", Depends, ("Pemantau tinta dan status printer Epson. Mencetak biasanya tetap bisa.", "Monitors ink and status of Epson printers. Printing usually still works.")),
+        ("eppccmon", Depends, ("Pemantau tinta dan status printer Epson. Mencetak biasanya tetap bisa.", "Monitors ink and status of Epson printers. Printing usually still works.")),
+        ("bonjour", Depends, ("Menemukan perangkat di jaringan, misalnya printer AirPrint. Dipakai iTunes dan sebagian program Adobe.", "Finds devices on the network, such as AirPrint printers. Used by iTunes and some Adobe programs.")),
+        ("send to onenote", Optional, ("Ikon OneNote di dekat jam. OneNote tetap bisa dibuka seperti biasa.", "The OneNote icon near the clock. OneNote still opens as usual.")),
+        ("onenote", Optional, ("Ikon OneNote di dekat jam. OneNote tetap bisa dibuka seperti biasa.", "The OneNote icon near the clock. OneNote still opens as usual.")),
         ("steam", Optional, LATER),
         ("epic games", Optional, LATER),
         ("epicgames", Optional, LATER),
@@ -155,28 +156,28 @@ static KNOWN: &[(&str, Advice, &str)] = {
         ("ubisoft", Optional, LATER),
         ("ea desktop", Optional, LATER),
         ("battle.net", Optional, LATER),
-        ("discord", Optional, "Pesan dan panggilan Discord tidak masuk sampai Discord dibuka."),
-        ("whatsapp", Optional, "Notifikasi WhatsApp tidak masuk sampai WhatsApp dibuka."),
-        ("telegram", Optional, "Notifikasi Telegram tidak masuk sampai Telegram dibuka."),
-        ("msteams", Optional, "Panggilan dan pesan Teams tidak masuk sampai Teams dibuka."),
-        ("microsoftteams", Optional, "Panggilan dan pesan Teams tidak masuk sampai Teams dibuka."),
-        ("autodesk genuine", Optional, "Pemeriksaan keaslian dari Autodesk. Program Autodesk menyalakannya sendiri bila perlu."),
+        ("discord", Optional, ("Pesan dan panggilan Discord tidak masuk sampai Discord dibuka.", "Discord messages and calls do not arrive until you open Discord.")),
+        ("whatsapp", Optional, ("Notifikasi WhatsApp tidak masuk sampai WhatsApp dibuka.", "WhatsApp notifications do not arrive until you open WhatsApp.")),
+        ("telegram", Optional, ("Notifikasi Telegram tidak masuk sampai Telegram dibuka.", "Telegram notifications do not arrive until you open Telegram.")),
+        ("msteams", Optional, ("Panggilan dan pesan Teams tidak masuk sampai Teams dibuka.", "Teams calls and messages do not arrive until you open Teams.")),
+        ("microsoftteams", Optional, ("Panggilan dan pesan Teams tidak masuk sampai Teams dibuka.", "Teams calls and messages do not arrive until you open Teams.")),
+        ("autodesk genuine", Optional, ("Pemeriksaan keaslian dari Autodesk. Program Autodesk menyalakannya sendiri bila perlu.", "Autodesk's genuine software check. Autodesk programs start it when needed.")),
         ("xbox.app", Optional, LATER),
-        ("wondershare", Optional, "Hanya menampilkan pemberitahuan dan pembaruan dari Wondershare."),
-        ("teams", Optional, "Panggilan dan pesan Teams tidak masuk sampai Teams dibuka."),
-        ("slack", Optional, "Pesan Slack tidak masuk sampai Slack dibuka."),
+        ("wondershare", Optional, ("Hanya menampilkan pemberitahuan dan pembaruan dari Wondershare.", "Only shows notifications and updates from Wondershare.")),
+        ("teams", Optional, ("Panggilan dan pesan Teams tidak masuk sampai Teams dibuka.", "Teams calls and messages do not arrive until you open Teams.")),
+        ("slack", Optional, ("Pesan Slack tidak masuk sampai Slack dibuka.", "Slack messages do not arrive until you open Slack.")),
         ("zoom", Optional, LATER),
         ("spotify", Optional, LATER),
         ("notion", Optional, LATER),
-        ("microsoftedgeautolaunch", Optional, "Edge dibuka diam-diam supaya terasa cepat. Edge tetap bisa dibuka seperti biasa."),
+        ("microsoftedgeautolaunch", Optional, ("Edge dibuka diam-diam supaya terasa cepat. Edge tetap bisa dibuka seperti biasa.", "Edge opens quietly so it feels faster. Edge still opens as usual.")),
         ("adobeaam", Optional, UPDATER),
         ("adobearm", Optional, UPDATER),
         ("adobeupdate", Optional, UPDATER),
-        ("agmservice", Optional, "Pemeriksaan keaslian dari Adobe. Program Adobe menyalakannya sendiri bila perlu."),
-        ("agsservice", Optional, "Pemeriksaan keaslian dari Adobe. Program Adobe menyalakannya sendiri bila perlu."),
-        ("creative cloud", Optional, "Sinkronisasi dan pembaruan Adobe berhenti sampai Creative Cloud dibuka."),
+        ("agmservice", Optional, ("Pemeriksaan keaslian dari Adobe. Program Adobe menyalakannya sendiri bila perlu.", "Adobe's genuine software check. Adobe programs start it when needed.")),
+        ("agsservice", Optional, ("Pemeriksaan keaslian dari Adobe. Program Adobe menyalakannya sendiri bila perlu.", "Adobe's genuine software check. Adobe programs start it when needed.")),
+        ("creative cloud", Optional, ("Sinkronisasi dan pembaruan Adobe berhenti sampai Creative Cloud dibuka.", "Adobe syncing and updates pause until you open Creative Cloud.")),
         ("autodesk access", Optional, UPDATER),
-        ("autodesk cer", Optional, "Hanya mengirim laporan kerusakan ke Autodesk."),
+        ("autodesk cer", Optional, ("Hanya mengirim laporan kerusakan ke Autodesk.", "Only sends crash reports to Autodesk.")),
         ("uniconverter", Optional, UPDATER),
         ("*updater", Optional, UPDATER),
         ("*updatehelper", Optional, UPDATER),
@@ -203,7 +204,7 @@ pub fn advise(id: &str, title: &str, company: &str, program: &str) -> (Advice, &
         parts.drain(..3.min(parts.len()));
     }
     let all = format!("{id}|{title}|{company}|{}", parts.join("\\")).to_lowercase();
-    KNOWN.iter().find(|k| mentions(&all, k.0)).map_or((Advice::Unknown, "SalDisk belum mengenal program ini. Cari namanya dulu sebelum mematikannya."), |k| (k.1, k.2))
+    KNOWN.iter().find(|k| mentions(&all, k.0)).map_or((Advice::Unknown, t!("SalDisk belum mengenal program ini. Cari namanya dulu sebelum mematikannya.", "SalDisk does not know this program yet. Look up its name before turning it off.")), |k| (k.1, pick(k.2)))
 }
 
 /// Pisahkan perintah menjadi (program, argumen). Menangani tanda kutip dan path berspasi tanpa kutip.
@@ -234,7 +235,7 @@ fn describe(id: &str, program: &str, source: Source, on: bool, title: Option<Str
     let (mut advice, note) = advise(id, &title, &company, program);
     let mut note = note.to_string();
     if advice != Advice::Locked && program.len() > 3 && program.as_bytes()[1] == b':' && win::missing(program) {
-        (advice, note) = (Advice::Optional, "Filenya sudah tidak ada. Ini sisa program yang pernah dihapus.".into());
+        (advice, note) = (Advice::Optional, t!("Filenya sudah tidak ada. Ini sisa program yang pernah dihapus.", "The file is gone. This is a leftover from a deleted program.").into());
     }
     let title = if title.is_empty() { stem } else { title };
     let needs_admin = matches!(source, Source::Run { machine: true, .. } | Source::Folder { machine: true } | Source::Service);
@@ -354,12 +355,23 @@ pub fn services(h: &Hives) -> Vec<Item> {
             continue;
         }
         if program.to_lowercase().contains(r"\windows defender") {
-            (it.advice, it.note) = (Advice::Locked, SECURITY.into());
+            (it.advice, it.note) = (Advice::Locked, pick(SECURITY).into());
         }
         out.push(it);
     }
     sort(&mut out);
     out
+}
+
+/// True bila ada layanan atau driver Windows yang berjalan dari folder ini (huruf kecil).
+pub fn has_service(h: &Hives, folder: &str) -> bool {
+    let inside = format!("{}\\", folder.trim_end_matches('\\'));
+    let Ok(root) = (h.machine)().open_subkey(SERVICES) else { return false };
+    let hit = |k: &winreg::RegKey, name: &str| k.get_value::<String, _>(name).is_ok_and(|s| sys::expand(&s).to_lowercase().contains(&inside));
+    root.enum_keys().flatten().any(|id| {
+        let Ok(k) = root.open_subkey(&id) else { return false };
+        hit(&k, "ImagePath") || k.open_subkey("Parameters").is_ok_and(|k| hit(&k, "ServiceDll"))
+    })
 }
 
 fn sort(v: &mut [Item]) {

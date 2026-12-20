@@ -1,13 +1,18 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+#[macro_use]
+mod lang;
 mod clean;
 mod fmt;
+mod growth;
 mod health;
 mod monitor;
 mod programs;
+mod relocate;
 mod rules;
 mod scan;
 mod schedule;
+mod settings;
 mod startup;
 mod sys;
 #[cfg(test)]
@@ -25,8 +30,9 @@ fn main() {
     if std::env::args().any(|a| a == schedule::ARG) {
         return schedule::run();
     }
+    lang::set(if win::speaks_indonesian() { lang::Lang::Id } else { lang::Lang::En });
     let Some(mut app) = ui::App::real() else {
-        win::message_box("Windows tidak memberi tahu lokasi folder pengguna, sehingga pemindaian tidak bisa dilakukan dengan aman.");
+        win::message_box(t!("Windows tidak memberi tahu lokasi folder pengguna, sehingga pemindaian tidak bisa dilakukan dengan aman.", "Windows did not report where your user folders are, so a safe scan is not possible."));
         return;
     };
     std::thread::spawn(schedule::follow);
@@ -40,20 +46,22 @@ fn main() {
         "SalDisk",
         options,
         Box::new(|cc| {
+            if std::env::args().any(|a| a == ui::OPEN_PROGRAMS) {
+                app.visit(ui::Page::Programs, &cc.egui_ctx);
+            }
             if std::env::args().any(|a| a == ui::OPEN_STARTUP) {
                 app.visit(ui::Page::Startup, &cc.egui_ctx);
             }
-            if !app.setup(&cc.egui_ctx) {
-                return Err("huruf Windows tidak ditemukan".into());
-            }
             if let Ok(RawWindowHandle::Win32(h)) = cc.window_handle().map(|h| h.as_raw()) {
-                let c = ui::theme::SIDE;
-                win::caption_color(h.hwnd.get(), c.r(), c.g(), c.b());
+                app.window = h.hwnd.get();
+            }
+            if !app.setup(&cc.egui_ctx) {
+                return Err(t!("huruf Windows tidak ditemukan", "Windows fonts were not found").into());
             }
             Ok(Box::new(app))
         }),
     );
     if let Err(e) = run {
-        win::message_box(&format!("Tampilan tidak bisa dibuka. Coba perbarui driver kartu grafis Anda.\n\nRincian: {e}"));
+        win::message_box(&f!("Tampilan tidak bisa dibuka. Coba perbarui driver kartu grafis Anda.\n\nRincian: {e}", "The window could not be opened. Try updating your graphics driver.\n\nDetails: {e}"));
     }
 }

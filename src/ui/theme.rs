@@ -3,53 +3,123 @@
 use crate::rules::{Kind, Level, Rule};
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId};
 use crate::win;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-pub const BG: Color32 = Color32::WHITE;
-pub const SIDE: Color32 = rgb(0xF6F7F9);
-pub const PANEL: Color32 = Color32::WHITE;
-/// Isian lembut untuk tombol biasa, baris yang disorot, dan ikon netral.
-pub const SOFT: Color32 = rgb(0xEEF1F4);
-pub const LINE: Color32 = rgb(0xE3E7EC);
-pub const TRACK: Color32 = rgb(0xE9EDF1);
-pub const INK: Color32 = rgb(0x1B2530);
-pub const MUTED: Color32 = rgb(0x5C6976);
-pub const FAINT: Color32 = rgb(0xA9B3BE);
-/// Teks dan centang di atas bidang berwarna.
-pub const ON_COLOR: Color32 = Color32::WHITE;
+/// Warna satu tema. Di luar peta folder, warna hanya dipakai untuk status; navigasi dan tindakan umum memakai warna tinta.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub bg: Color32,
+    pub side: Color32,
+    pub panel: Color32,
+    /// Isian lembut untuk tombol biasa dan ikon netral.
+    pub soft: Color32,
+    /// Baris yang disorot mouse.
+    pub hover: Color32,
+    pub line: Color32,
+    pub track: Color32,
+    pub ink: Color32,
+    pub muted: Color32,
+    pub faint: Color32,
+    /// Teks dan centang di atas bidang berwarna.
+    pub on_color: Color32,
+    pub mint: Color32,
+    pub amber: Color32,
+    pub blue: Color32,
+    pub steel: Color32,
+    /// Hanya untuk tindakan yang tidak bisa dibatalkan.
+    pub coral: Color32,
+    pub pink: Color32,
+    pub teal: Color32,
+    pub sand: Color32,
+    pub sky: Color32,
+    /// Kepekatan bidang kecil di belakang ikon.
+    pub tint: f32,
+    pub dark: bool,
+}
 
-/// Di luar peta folder, warna hanya dipakai untuk status. Navigasi dan tindakan umum memakai warna tinta.
-pub const ACCENT: Color32 = INK;
-pub const MINT: Color32 = rgb(0x0B8457);
-pub const AMBER: Color32 = rgb(0xB35C00);
-pub const BLUE: Color32 = rgb(0x2F62CC);
-pub const STEEL: Color32 = rgb(0x66727F);
-/// Hanya untuk tindakan yang tidak bisa dibatalkan.
-pub const CORAL: Color32 = rgb(0xC93A30);
-const PINK: Color32 = rgb(0xB4347C);
-const TEAL: Color32 = rgb(0x0C7C86);
-const SAND: Color32 = rgb(0x8A6A10);
-const SKY: Color32 = rgb(0x1878AA);
+static LIGHT: Palette = Palette {
+    bg: Color32::WHITE,
+    side: rgb(0xF6F7F9),
+    panel: Color32::WHITE,
+    soft: rgb(0xEEF1F4),
+    hover: rgb(0xF6F7F9),
+    line: rgb(0xE3E7EC),
+    track: rgb(0xE9EDF1),
+    ink: DEEP,
+    muted: rgb(0x5C6976),
+    faint: rgb(0xA9B3BE),
+    on_color: Color32::WHITE,
+    mint: rgb(0x0B8457),
+    amber: rgb(0xB35C00),
+    blue: rgb(0x2F62CC),
+    steel: rgb(0x66727F),
+    coral: rgb(0xC93A30),
+    pink: rgb(0xB4347C),
+    teal: rgb(0x0C7C86),
+    sand: rgb(0x8A6A10),
+    sky: rgb(0x1878AA),
+    tint: 0.09,
+    dark: false,
+};
+
+static DARK: Palette = Palette {
+    bg: rgb(0x12171D),
+    side: rgb(0x0D1116),
+    panel: rgb(0x1A2028),
+    soft: rgb(0x262F39),
+    hover: rgb(0x222A34),
+    line: rgb(0x2C3641),
+    track: rgb(0x2D3742),
+    ink: rgb(0xE9EEF3),
+    muted: rgb(0x9DA9B5),
+    faint: rgb(0x5F6C79),
+    on_color: rgb(0x10151B),
+    mint: rgb(0x3FD196),
+    amber: rgb(0xF0A044),
+    blue: rgb(0x79A6FF),
+    steel: rgb(0x93A0AD),
+    coral: rgb(0xFF8378),
+    pink: rgb(0xF07DB9),
+    teal: rgb(0x45C2CC),
+    sand: rgb(0xD8B54E),
+    sky: rgb(0x5AB6EA),
+    tint: 0.15,
+    dark: true,
+};
+
+/// Tinta gelap yang sama di kedua tema: lambang SalDisk dan teks di atas peta berwarna.
+pub const DEEP: Color32 = rgb(0x1B2530);
+
+static NIGHT: AtomicBool = AtomicBool::new(false);
+
+pub fn pal() -> &'static Palette {
+    if NIGHT.load(Relaxed) { &DARK } else { &LIGHT }
+}
+
+pub fn set_dark(on: bool) {
+    NIGHT.store(on, Relaxed);
+}
 
 pub fn level_color(l: Level) -> Color32 {
     match l {
-        Level::Safe => MINT,
-        Level::Unused => AMBER,
-        Level::Review => BLUE,
-        Level::Protected => STEEL,
+        Level::Safe => pal().mint,
+        Level::Unused => pal().amber,
+        Level::Review => pal().blue,
+        Level::Protected => pal().steel,
     }
 }
 
 pub fn level_name(l: Level) -> &'static str {
     match l {
-        Level::Safe => "Aman dihapus",
-        Level::Unused => "Mungkin tak terpakai",
-        Level::Review => "Periksa dulu",
-        Level::Protected => "Dilindungi",
+        Level::Safe => t!("Aman dihapus", "Safe to delete"),
+        Level::Unused => t!("Mungkin tak terpakai", "Possibly unused"),
+        Level::Review => t!("Periksa dulu", "Review first"),
+        Level::Protected => t!("Dilindungi", "Protected"),
     }
 }
 
@@ -113,6 +183,13 @@ pub mod icon {
     pub const BATTERY: char = '\u{E83F}';
     pub const HEAT: char = '\u{E9CA}';
     pub const BROKEN: char = '\u{E8CD}';
+    pub const GROWTH: char = '\u{E9D2}';
+    pub const SUN: char = '\u{E706}';
+    pub const MOON: char = '\u{E708}';
+    pub const PLAY: char = '\u{E768}';
+    pub const MOVE: char = '\u{E8DE}';
+    pub const UNDO: char = '\u{E7A7}';
+    pub const ZOOM: char = '\u{E8A3}';
 }
 
 pub fn rule_icon(r: Option<Rule>) -> char {
@@ -131,22 +208,22 @@ pub fn rule_icon(r: Option<Rule>) -> char {
 
 pub fn kind_look(k: Kind) -> (char, Color32) {
     match k {
-        Kind::Video => (icon::VIDEO, PINK),
-        Kind::Audio => (icon::AUDIO, PINK),
-        Kind::Image => (icon::PHOTO, TEAL),
-        Kind::Archive => (icon::ARCHIVE, SAND),
-        Kind::Installer => (icon::PACKAGE, SKY),
-        Kind::DiskImage => (icon::DISC, SKY),
-        Kind::VirtualDisk => (icon::DRIVE, STEEL),
-        Kind::Backup => (icon::SAVE, SAND),
-        Kind::Database => (icon::DATABASE, STEEL),
-        Kind::Project => (icon::BRUSH, BLUE),
-        Kind::Document => (icon::SEARCH_FILE, TEAL),
-        Kind::Email => (icon::MAIL, TEAL),
-        Kind::AiModel => (icon::CHIP, BLUE),
-        Kind::Broken => (icon::BROKEN, CORAL),
-        Kind::Log => (icon::FILE, STEEL),
-        Kind::Other => (icon::FILE, STEEL),
+        Kind::Video => (icon::VIDEO, pal().pink),
+        Kind::Audio => (icon::AUDIO, pal().pink),
+        Kind::Image => (icon::PHOTO, pal().teal),
+        Kind::Archive => (icon::ARCHIVE, pal().sand),
+        Kind::Installer => (icon::PACKAGE, pal().sky),
+        Kind::DiskImage => (icon::DISC, pal().sky),
+        Kind::VirtualDisk => (icon::DRIVE, pal().steel),
+        Kind::Backup => (icon::SAVE, pal().sand),
+        Kind::Database => (icon::DATABASE, pal().steel),
+        Kind::Project => (icon::BRUSH, pal().blue),
+        Kind::Document => (icon::SEARCH_FILE, pal().teal),
+        Kind::Email => (icon::MAIL, pal().teal),
+        Kind::AiModel => (icon::CHIP, pal().blue),
+        Kind::Broken => (icon::BROKEN, pal().coral),
+        Kind::Log => (icon::FILE, pal().steel),
+        Kind::Other => (icon::FILE, pal().steel),
     }
 }
 
@@ -175,25 +252,25 @@ impl Area {
             Area::Program => rgb(0x8B50D6),
             Area::Data => rgb(0xF2960F),
             Area::Safe => rgb(0x2FCA78),
-            Area::Windows => rgb(0x566474),
-            Area::Rest => rgb(0xBCC5CE),
+            Area::Windows => if pal().dark { rgb(0x60707F) } else { rgb(0x566474) },
+            Area::Rest => if pal().dark { rgb(0x8E9AA6) } else { rgb(0xBCC5CE) },
         }
     }
 
     /// Warna teks dan ikon di atas bidang berwarna penuh.
     pub fn ink(self) -> Color32 {
-        if matches!(self, Area::Program | Area::Windows) { ON_COLOR } else { INK }
+        if matches!(self, Area::Program | Area::Windows) { Color32::WHITE } else { DEEP }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Area::Yours => "Folder Anda",
-            Area::Media => "Video, foto, musik",
-            Area::Program => "Program",
-            Area::Data => "Data aplikasi",
-            Area::Safe => "Aman dihapus",
+            Area::Yours => t!("Folder Anda", "Your folders"),
+            Area::Media => t!("Video, foto, musik", "Videos, photos, music"),
+            Area::Program => t!("Program", "Programs"),
+            Area::Data => t!("Data aplikasi", "App data"),
+            Area::Safe => t!("Aman dihapus", "Safe to delete"),
             Area::Windows => "Windows",
-            Area::Rest => "Lainnya",
+            Area::Rest => t!("Lainnya", "Other"),
         }
     }
 }
@@ -262,29 +339,32 @@ pub fn install_fonts(ctx: &egui::Context, han: bool, hangul: bool) -> bool {
 }
 
 pub fn install_style(ctx: &egui::Context, animate: bool) {
+    // Warnanya selalu dari palet sendiri, jadi tema egui tidak perlu ikut berganti.
     ctx.set_theme(egui::Theme::Light);
-    // Judul jendela tetap terang walaupun Windows memakai mode gelap.
-    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Light));
+    let title = if pal().dark { egui::SystemTheme::Dark } else { egui::SystemTheme::Light };
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(title));
     ctx.style_mut_of(egui::Theme::Light, |s| {
+        s.visuals = if pal().dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         let v = &mut s.visuals;
-        v.override_text_color = Some(INK);
-        v.panel_fill = BG;
-        v.window_fill = PANEL;
-        v.extreme_bg_color = BG;
-        v.selection.bg_fill = BLUE.gamma_multiply(0.22);
-        v.selection.stroke = egui::Stroke::new(1.0_f32, INK);
-        v.text_cursor.stroke = egui::Stroke::new(1.5_f32, INK);
+        v.window_stroke = egui::Stroke::new(1.0_f32, pal().line);
+        v.override_text_color = Some(pal().ink);
+        v.panel_fill = pal().bg;
+        v.window_fill = pal().panel;
+        v.extreme_bg_color = pal().bg;
+        v.selection.bg_fill = pal().blue.gamma_multiply(0.22);
+        v.selection.stroke = egui::Stroke::new(1.0_f32, pal().ink);
+        v.text_cursor.stroke = egui::Stroke::new(1.5_f32, pal().ink);
         for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
             w.corner_radius = egui::CornerRadius::same(4);
             w.expansion = 0.0;
         }
         // Batang gulir
-        v.widgets.inactive.bg_fill = TRACK;
-        v.widgets.hovered.bg_fill = LINE;
-        v.widgets.active.bg_fill = LINE;
-        v.widgets.inactive.fg_stroke.color = rgb(0xCBD2D9);
-        v.widgets.hovered.fg_stroke.color = FAINT;
-        v.widgets.active.fg_stroke.color = MUTED;
+        v.widgets.inactive.bg_fill = pal().track;
+        v.widgets.hovered.bg_fill = pal().line;
+        v.widgets.active.bg_fill = pal().line;
+        v.widgets.inactive.fg_stroke.color = if pal().dark { rgb(0x46525E) } else { rgb(0xCBD2D9) };
+        v.widgets.hovered.fg_stroke.color = pal().faint;
+        v.widgets.active.fg_stroke.color = pal().muted;
         s.spacing.scroll = egui::style::ScrollStyle::solid();
         s.spacing.scroll.bar_width = 8.0;
         s.spacing.scroll.bar_inner_margin = 4.0;

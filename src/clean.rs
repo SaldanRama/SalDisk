@@ -2,12 +2,13 @@
 //! sehingga hasil pindai yang sudah basi tidak bisa menyebabkan salah hapus.
 
 use crate::rules::{norm, under, Classifier, Ctx, Level, Rule, BROWSERS};
-use crate::scan::{FileItem, ScanResult};
+use crate::scan::{self, FileItem, ScanResult};
 use crate::win;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
 
 /// Salinan data file yang dibawa ke thread penghapus.
@@ -29,12 +30,12 @@ pub struct Report {
     pub gone: Vec<(Option<Rule>, u32)>,
     pub bytes: u64,
     /// Alasan dilewati dan jumlahnya.
-    pub skipped: BTreeMap<String, u64>,
+    pub skipped: BTreeMap<Why, u64>,
 }
 
 impl Report {
-    pub fn skip(&mut self, why: &str, n: u64) {
-        *self.skipped.entry(why.to_string()).or_default() += n;
+    pub fn skip(&mut self, why: Why, n: u64) {
+        *self.skipped.entry(why).or_default() += n;
     }
 }
 
@@ -43,17 +44,82 @@ pub struct Progress {
     pub done: AtomicU64,
     pub total: AtomicU64,
     pub cancel: AtomicBool,
+    /// Byte yang sudah dan yang harus disalin. Nol bila pekerjaannya tidak menyalin.
+    pub bytes: AtomicU64,
+    pub size: AtomicU64,
+    /// Tahap akhir yang singkat dan tidak bisa dibatalkan lagi.
+    pub sealed: AtomicBool,
+    pub current: Mutex<String>,
 }
 
-pub const IN_USE: &str = "sedang dipakai program lain";
-pub const NO_ACCESS: &str = "tidak diizinkan Windows (coba mode administrator)";
-pub const CHANGED: &str = "berubah sejak dipindai";
-pub const NOT_ALLOWED: &str = "berada di lokasi yang dilindungi";
-pub const LINK: &str = "berada di balik tautan folder";
-pub const BIN_FULL: &str = "tidak muat di Recycle Bin";
-pub const TOO_LONG: &str = "path terlalu panjang untuk Recycle Bin";
-pub const LAST_COPY: &str = "ternyata salinan terakhir";
-pub const FAILED: &str = "ditolak Windows";
+impl Progress {
+    pub fn show(&self, path: &str) {
+        if let Ok(mut c) = self.current.try_lock() {
+            c.clear();
+            c.push_str(path);
+        }
+    }
+}
+
+/// Sebutan pemindahan di riwayat.
+pub const MOVED: &str = "dipindah";
+
+/// Folder tujuan bawaan di drive `to` untuk file dari drive asal `from`.
+pub fn moved_home(to: &str, from: &str) -> String {
+    let letter = &from[..1];
+    format!("{to}{}", f!("Dipindah dari {letter}", "Moved from {letter}"))
+}
+
+/// Alasan sebuah file atau folder dilewati.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Why {
+    InUse,
+    NoAccess,
+    Changed,
+    NotAllowed,
+    Link,
+    BinFull,
+    TooLong,
+    LastCopy,
+    Failed,
+    /// Programnya masih terbuka.
+    Open(String),
+    BinItem,
+    StillInstalled,
+    NoRoom,
+    CopyFailed,
+    HasLinks,
+    HasDriver,
+    Cancelled,
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let s = match self {
+            Why::InUse => t!("sedang dipakai program lain", "in use by another program"),
+            Why::NoAccess => t!("tidak diizinkan Windows (coba mode administrator)", "Windows denied access (try administrator mode)"),
+            Why::Changed => t!("berubah sejak dipindai", "changed since the scan"),
+            Why::NotAllowed => t!("berada di lokasi yang dilindungi", "in a protected location"),
+            Why::Link => t!("berada di balik tautan folder", "behind a folder link"),
+            Why::BinFull => t!("tidak muat di Recycle Bin", "does not fit in the Recycle Bin"),
+            Why::TooLong => t!("path terlalu panjang untuk Recycle Bin", "path too long for the Recycle Bin"),
+            Why::LastCopy => t!("ternyata salinan terakhir", "turned out to be the last copy"),
+            Why::Failed => t!("ditolak Windows", "refused by Windows"),
+            Why::Open(name) => return out.write_str(&f!("karena {} masih terbuka", "because {} is still open", name)),
+            Why::BinItem => t!("item Recycle Bin gagal dihapus", "Recycle Bin item could not be deleted"),
+            Why::StillInstalled => t!("programnya ternyata masih terpasang", "the program is still installed"),
+            Why::NoRoom => t!("drive tujuan tidak cukup", "not enough room on the target drive"),
+            Why::CopyFailed => t!("gagal disalin, aslinya tidak diubah", "could not be copied, the original is untouched"),
+            Why::HasLinks => t!("berisi tautan folder atau file yang hanya ada di cloud", "contains folder links or files that exist only in the cloud"),
+            Why::HasDriver => t!("berisi driver, jadi harus tetap di tempatnya", "contains a driver, so it has to stay where it is"),
+            Why::Cancelled => t!("dibatalkan", "cancelled"),
+        };
+        out.write_str(s)
+    }
+}
+
+/// Ruang yang disisakan di drive tujuan.
+pub const SPARE: u64 = 200 << 20;
 
 pub struct Cleaner<'a> {
     c: &'a Classifier,
@@ -90,12 +156,12 @@ impl<'a> Cleaner<'a> {
     }
 
     /// Err berisi alasan kenapa file tidak boleh dihapus.
-    fn check(&mut self, t: &Target) -> Result<(), String> {
-        let no = |s: &str| Err(s.to_string());
+    pub fn check(&mut self, t: &Target) -> Result<(), Why> {
+        let no = Err;
         if t.level == Level::Protected {
-            return no(NOT_ALLOWED);
+            return no(Why::NotAllowed);
         }
-        let Some((dir, name)) = t.path.rsplit_once('\\') else { return no(NOT_ALLOWED) };
+        let Some((dir, name)) = t.path.rsplit_once('\\') else { return no(Why::NotAllowed) };
         if !self.dirs.contains_key(dir) {
             self.dirs.insert(dir.to_string(), self.c.resolve(dir));
         }
@@ -103,36 +169,36 @@ impl<'a> Cleaner<'a> {
         let rule = self.c.rule_for(ctx, name);
         let place = ctx.place;
 
-        let Some(now) = win::stat(&t.path) else { return no(CHANGED) };
+        let Some(now) = win::stat(&t.path) else { return no(Why::Changed) };
         if now.is_dir() || now.is_link() || now.size != t.length || now.written != t.written {
-            return no(CHANGED);
+            return no(Why::Changed);
         }
         if t.level == Level::Safe {
-            let Some(rule) = rule.filter(|r| Some(*r) == t.id.0) else { return no(NOT_ALLOWED) };
+            let Some(rule) = rule.filter(|r| Some(*r) == t.id.0) else { return no(Why::NotAllowed) };
             if !self.c.old_enough(rule, now.created.max(now.written)) {
-                return no(CHANGED);
+                return no(Why::Changed);
             }
             if matches!(rule, Rule::Browser | Rule::AppCache) {
                 if let Some(owner) = self.running_owner(dir) {
-                    return Err(format!("karena {owner} masih terbuka"));
+                    return Err(Why::Open(owner));
                 }
             }
         } else {
             if rule.is_some() || place.protected() || now.attr & win::ATTR_SYSTEM != 0 {
-                return no(NOT_ALLOWED);
+                return no(Why::NotAllowed);
             }
             if t.keep.as_ref().is_some_and(|k| !win::exists(k)) {
-                return no(LAST_COPY);
+                return no(Why::LastCopy);
             }
         }
         if self.behind_link(dir) {
-            return no(LINK);
+            return no(Why::Link);
         }
         Ok(())
     }
 
     /// True bila salah satu folder induk kini berupa junction atau symlink.
-    fn behind_link(&mut self, dir: &str) -> bool {
+    pub fn behind_link(&mut self, dir: &str) -> bool {
         if dir.len() <= 3 {
             return false;
         }
@@ -153,19 +219,12 @@ impl<'a> Cleaner<'a> {
             if p.cancel.load(Relaxed) {
                 break;
             }
-            let ok = if t.level == Level::Safe { self.check(t) } else { Err(NOT_ALLOWED.to_string()) };
+            let ok = if t.level == Level::Safe { self.check(t) } else { Err(Why::NotAllowed) };
             let ok = ok.and_then(|_| {
-                win::delete_exclusive(&t.path).map_err(|e| {
-                    match e {
-                        ERROR_SHARING_VIOLATION => IN_USE,
-                        ERROR_ACCESS_DENIED => NO_ACCESS,
-                        _ => FAILED,
-                    }
-                    .to_string()
-                })
+                win::delete_exclusive(&t.path).map_err(refused)
             });
             match ok {
-                Err(why) => r.skip(&why, 1),
+                Err(why) => r.skip(why, 1),
                 Ok(()) => {
                     self.record(&mut r, t, "hapus permanen");
                     if t.id.0.is_some_and(Rule::is_temp) {
@@ -204,24 +263,24 @@ impl<'a> Cleaner<'a> {
             }
             let mut ok = self.check(t);
             if ok.is_ok() && t.path.encode_utf16().count() >= 259 {
-                ok = Err(TOO_LONG.into());
+                ok = Err(Why::TooLong);
             }
             if ok.is_ok() && win::in_use(&t.path) {
-                ok = Err(IN_USE.into());
+                ok = Err(Why::InUse);
             }
             if ok.is_ok() {
                 // Bila tidak muat, Windows menghapus permanen atau membuang isi lama. Cegah keduanya.
                 let root = t.path[..3].to_string();
                 let free = room.entry(root.clone()).or_insert_with(|| win::recycle_bin_room(&root));
                 if t.length > *free {
-                    ok = Err(BIN_FULL.into());
+                    ok = Err(Why::BinFull);
                 } else {
                     *free -= t.length;
                 }
             }
             match ok {
                 Err(why) => {
-                    r.skip(&why, 1);
+                    r.skip(why, 1);
                     p.done.fetch_add(1, Relaxed);
                 }
                 Ok(()) => batch.push(t),
@@ -241,7 +300,7 @@ impl<'a> Cleaner<'a> {
         win::send_to_recycle_bin(&batch.iter().map(|t| t.path.clone()).collect::<Vec<_>>());
         for t in batch.drain(..) {
             if win::exists(&t.path) {
-                r.skip(FAILED, 1);
+                r.skip(Why::Failed, 1);
             } else {
                 self.record(r, t, "Recycle Bin");
             }
@@ -249,15 +308,101 @@ impl<'a> Cleaner<'a> {
         }
     }
 
+    /// Pindahkan ke folder `dest` di drive lain. Hanya filenya, tanpa folder pembungkusnya. File aslinya baru
+    /// dihapus setelah salinannya selesai ditulis dan isinya dicocokkan.
+    pub fn relocate(&mut self, items: &[Target], dest: &str, p: &Progress) -> Report {
+        let mut r = Report::default();
+        let fresh = !win::exists(dest);
+        p.size.store(items.iter().map(|t| t.length).sum(), Relaxed);
+        let mut base = 0;
+        for t in items {
+            if p.cancel.load(Relaxed) {
+                break;
+            }
+            p.show(&t.path);
+            match self.relocate_one(t, dest, base, p) {
+                // File yang sedang disalin saat dibatalkan tidak perlu dilaporkan sebagai masalah.
+                Err(Why::Cancelled) => break,
+                Err(why) => r.skip(why, 1),
+                Ok(to) => self.record_as(&mut r, t, MOVED, &format!("{} → {to}", t.path)),
+            }
+            base += t.length;
+            p.bytes.store(base, Relaxed);
+            p.done.fetch_add(1, Relaxed);
+        }
+        if fresh && r.gone.is_empty() {
+            win::remove_empty_dir(dest);
+        }
+        r
+    }
+
+    fn relocate_one(&mut self, t: &Target, dest: &str, base: u64, p: &Progress) -> Result<String, Why> {
+        let (from, name) = t.path.rsplit_once('\\').ok_or(Why::NotAllowed)?;
+        let dir = dest.trim_end_matches('\\');
+        if t.level == Level::Safe || norm(from) == norm(dir) {
+            return Err(Why::NotAllowed);
+        }
+        self.check(t)?;
+        if win::in_use(&t.path) {
+            return Err(Why::InUse);
+        }
+        if !win::exists(dest) {
+            std::fs::create_dir_all(win::long(dest)).map_err(|_| Why::NoAccess)?;
+        }
+        if win::drive_space(dest).1 < t.length + SPARE {
+            return Err(Why::NoRoom);
+        }
+        // Folder tujuan yang ternyata tautan bisa berakhir di drive asalnya sendiri.
+        self.links.remove(dir);
+        if self.behind_link(dir) {
+            return Err(Why::Link);
+        }
+        let (stem, ext) = match name.rsplit_once('.') {
+            Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
+            _ => (name, String::new()),
+        };
+        let to = (1..).map(|n| if n == 1 { format!(r"{dir}\{name}") } else { format!(r"{dir}\{stem} ({n}){ext}") }).find(|x| !win::exists(x)).unwrap();
+        let copied = win::copy_file(&t.path, &to, |n| {
+            p.bytes.store(base + n, Relaxed);
+            !p.cancel.load(Relaxed)
+        });
+        if let Err(e) = copied {
+            let why = if refused(e) == Why::Failed { Why::CopyFailed } else { refused(e) };
+            return Err(if p.cancel.load(Relaxed) { Why::Cancelled } else { why });
+        }
+        win::settle(&to);
+        let same = win::stat(&to).is_some_and(|e| e.size == t.length) && scan::same_content(&t.path, &to, t.length);
+        let still = self.check(t);
+        let ok = if !same { Err(Why::CopyFailed) } else { still.and_then(|_| win::delete_exclusive(&t.path).map_err(refused)) };
+        if ok.is_err() && win::exists(&t.path) {
+            // Aslinya masih ada, jadi salinannya tidak perlu disisakan.
+            let _ = win::delete_exclusive(&to);
+        }
+        ok.map(|_| to)
+    }
+
     fn record(&mut self, r: &mut Report, t: &Target, how: &str) {
+        self.record_as(r, t, how, &t.path);
+    }
+
+    fn record_as(&mut self, r: &mut Report, t: &Target, how: &str, path: &str) {
         r.gone.push(t.id);
         r.bytes += t.size;
         if self.log.is_none() {
             self.log = self.log_path.take().and_then(|p| open_log(&p));
         }
         if let Some(f) = &mut self.log {
-            write_log(f, how, t.size, &t.path);
+            write_log(f, how, t.size, path);
         }
+    }
+}
+
+/// Arti kode error Windows saat sebuah file ditolak.
+pub fn refused(e: u32) -> Why {
+    match e {
+        ERROR_SHARING_VIOLATION => Why::InUse,
+        ERROR_ACCESS_DENIED => Why::NoAccess,
+        _ => Why::Failed,
     }
 }
 

@@ -21,6 +21,7 @@
   </Dependencies>
   <Resources>
     <Resource Language="id-ID"/>
+    <Resource Language="en-US"/>
   </Resources>
   <Applications>
     <Application Id="SalDisk" Executable="SalDisk.exe" EntryPoint="Windows.FullTrustApplication">

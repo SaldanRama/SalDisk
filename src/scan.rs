@@ -1,11 +1,11 @@
 //! Menelusuri seluruh folder secara paralel. Hanya membaca; tidak pernah mengubah apa pun.
 
-use crate::rules::{Classifier, Ctx, Level, Place, Rule};
+use crate::rules::{kind, Classifier, Ctx, Level, Place, Rule};
 use crate::win;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -137,6 +137,8 @@ pub struct Progress {
     pub files: AtomicU64,
     pub bytes: AtomicU64,
     pub cancel: AtomicBool,
+    /// Jenis file besar yang sudah ditemukan, satu bit per jenis.
+    pub kinds: AtomicU32,
     pub current: Mutex<String>,
 }
 
@@ -209,7 +211,7 @@ fn scan(c: &Classifier, folders: &[String], p: &Progress, duplicates: bool) -> O
     }
     large.shrink_to_fit();
     if duplicates {
-        set_current(p, "Membandingkan file yang ukurannya sama");
+        set_current(p, t!("Membandingkan file yang ukurannya sama", "Comparing files of the same size"));
         mark_duplicates(&mut large, &tree, c, p);
     }
     if p.cancel.load(Relaxed) {
@@ -289,6 +291,9 @@ fn visit(s: &Shared, id: u32, ctx: &Ctx, path: &str, mine: &mut Vec<FileItem>) {
         flags |= program_flags(&name);
         let rule = s.c.rule_for(ctx, &name);
         if size >= LARGE_FROM || rule.is_some() {
+            if size >= LARGE_FROM {
+                s.p.kinds.fetch_or(kind(&name).bit(), Relaxed);
+            }
             let born = e.created.max(e.written);
             mine.push(FileItem {
                 dir: id,
@@ -386,6 +391,21 @@ fn mark_duplicates(files: &mut [FileItem], tree: &Tree, c: &Classifier, p: &Prog
             }
         }
     }
+}
+
+/// True bila isi kedua file sama: seluruhnya untuk file kecil, 64 potongan merata untuk yang besar.
+pub fn same_content(a: &str, b: &str, length: u64) -> bool {
+    if length > SAMPLES * SAMPLE_SIZE {
+        let one = fingerprint(a, length);
+        return one.is_some() && one == fingerprint(b, length);
+    }
+    let all = |p: &str| {
+        let mut v = vec![];
+        win::open_quietly(p)?.read_to_end(&mut v).ok()?;
+        Some(v)
+    };
+    let one = all(a);
+    one.is_some() && one == all(b)
 }
 
 /// Sidik dari 64 potongan yang tersebar merata, termasuk awal dan akhir. Cepat walau filenya puluhan GB.

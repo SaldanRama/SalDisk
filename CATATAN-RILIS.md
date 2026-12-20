@@ -31,12 +31,18 @@ Anda tidak perlu mematikan antivirus. Bila antivirus memblokirnya, jangan dipaks
 
 ## Yang berubah
 
-- Penyesuaian untuk versi Microsoft Store: jadwal dan mode administrator tetap bekerja setelah aplikasinya diperbarui
-- Kebijakan privasi
+- **Apa yang bertambah?** Bandingkan dua pindaian untuk melihat folder mana yang membengkak
+- **Pindah ke drive lain** untuk file besar, ke folder yang Anda pilih, dan untuk program tanpa mengubah alamatnya. Program bisa dikembalikan kapan saja
+- **Pratinjau** foto, video, dan dokumen
+- **Bahasa Inggris**, mengikuti bahasa Windows dan bisa diganti di Pengaturan
+- **Tema gelap**, mengikuti Windows atau dipilih sendiri
+- Perkenalan singkat tentang arti keempat status
+- Layar pembuka dan animasi pindai baru
 
 ## Yang perlu diketahui
 
 - File di kelompok **Aman dihapus** dihapus permanen setelah Anda setujui. File pribadi hanya dipindahkan ke Recycle Bin.
+- Setelah memindahkan program, buka programnya sekali untuk memastikan semuanya berjalan. Jangan lepas drive tujuannya.
 - Status "Mungkin tak terpakai" adalah dugaan. Periksa dulu sebelum menyetujuinya.
 - SalDisk tidak memakai internet dan tidak mengirim data apa pun.
 - Kode sumbernya terbuka dengan lisensi MIT.
