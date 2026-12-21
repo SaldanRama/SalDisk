@@ -1,8 +1,8 @@
 # Kebijakan privasi SalDisk
 
-Berlaku sejak 18 Desember 2026.
+Berlaku sejak 21 Desember 2026.
 
-**SalDisk tidak mengumpulkan atau mengirim data Anda.** Aplikasi ini tidak memakai internet, akun, iklan, atau pelacak.
+**SalDisk tidak mengumpulkan atau mengirim data Anda.** Aplikasi ini tidak memakai akun, iklan, atau pelacak, dan hanya memakai internet untuk pembaruan.
 
 ## Yang dibaca di komputer Anda
 
@@ -17,6 +17,12 @@ Folder `%LOCALAPPDATA%\SalDisk` berisi riwayat (termasuk nama dan lokasi file ya
 
 Gambar pratinjau dibuat oleh Windows, yang dapat menyimpannya di cache gambar kecilnya sendiri seperti saat Anda membuka folder di Explorer.
 
+## Pembaruan
+
+Versi dari GitHub menghubungi `api.github.com` dan `github.com` setiap kali dibuka untuk mencari versi baru, dan mengunduhnya bila Anda menekan **Update**. Yang terkirim hanya permintaan biasa ke GitHub: alamat IP Anda dan nama serta versi SalDisk. Tidak ada data tentang komputer atau file Anda. GitHub memproses permintaan itu menurut kebijakan privasinya sendiri. Pemeriksaan otomatis bisa dimatikan di Pengaturan.
+
+Versi Microsoft Store tidak menghubungi GitHub; pembaruannya diurus oleh Store.
+
 ## Pertanyaan
 
 Tulis di https://github.com/SaldanRama/SalDisk/issues. Halaman itu terbuka untuk umum, jadi jangan cantumkan data pribadi.
@@ -25,6 +31,6 @@ Tulis di https://github.com/SaldanRama/SalDisk/issues. Halaman itu terbuka untuk
 
 # SalDisk privacy policy
 
-Effective 18 December 2026.
+Effective 21 December 2026.
 
-**SalDisk does not collect or transmit your data.** It has no network access, accounts, ads, or tracking. It reads file names, sizes, dates and locations on the drives you select, plus installed programs, startup entries, services, running programs and hardware status, and processes them only on your computer. File contents are read only to confirm duplicates and already extracted archives, to show previews, and to copy files you choose to move. Deletion and move history, folder sizes from recent scans (names and sizes, no file contents), the list of moved programs, settings and the list of services you disabled are stored in `%LOCALAPPDATA%\SalDisk`; delete that folder to remove them. Previews are made by Windows, which may keep them in its own thumbnail cache. Questions: https://github.com/SaldanRama/SalDisk/issues
+**SalDisk does not collect or transmit your data.** It has no accounts, ads, or tracking, and uses the network only for updates. It reads file names, sizes, dates and locations on the drives you select, plus installed programs, startup entries, services, running programs and hardware status, and processes them only on your computer. File contents are read only to confirm duplicates and already extracted archives, to show previews, and to copy files you choose to move. Deletion and move history, folder sizes from recent scans (names and sizes, no file contents), the list of moved programs, settings and the list of services you disabled are stored in `%LOCALAPPDATA%\SalDisk`; delete that folder to remove them. Previews are made by Windows, which may keep them in its own thumbnail cache. The GitHub version contacts `api.github.com` and `github.com` each time it starts to look for a new version, and downloads it when you press **Update**; GitHub receives only an ordinary request (your IP address and the SalDisk name and version). Automatic checks can be turned off in Settings. The Microsoft Store version never contacts GitHub; the Store handles its updates. Questions: https://github.com/SaldanRama/SalDisk/issues

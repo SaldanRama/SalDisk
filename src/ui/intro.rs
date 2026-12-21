@@ -282,9 +282,11 @@ impl App {
         }
 
         let a = card(ui, 80.0);
-        logo(ui.painter(), Rect::from_center_size(pos2(a.left() + 20.0, a.center().y), vec2(40.0, 40.0)), 1.0);
-        line(ui.painter(), a.left() + 58.0, a.center().y - 11.0, &f!("SalDisk versi {}", "SalDisk version {}", env!("CARGO_PKG_VERSION")), bold(14.5), pal().ink, 400.0);
-        line(ui.painter(), a.left() + 58.0, a.center().y + 11.0, t!("Tidak mengirim data apa pun ke internet.", "Sends nothing to the internet."), text(13.0), pal().muted, 500.0);
+        self.update_settings(ui, a);
+        if !matches!(self.updater.status, super::updating::Status::Store) {
+            let a = card(ui, 80.0);
+            self.update_switch(ui, a);
+        }
         ui.set_opacity(base);
         match act {
             Some(0) => {

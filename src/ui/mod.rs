@@ -11,6 +11,7 @@ mod perf;
 mod preview;
 mod stage;
 pub mod theme;
+pub mod updating;
 mod widgets;
 
 use crate::clean::{self, target, Why, Cleaner, Report, Target};
@@ -20,7 +21,7 @@ use crate::monitor::AppLoad;
 use crate::programs::{Leftover, Program};
 use crate::startup::{self, Hives};
 use crate::settings::{Settings, Theme};
-use crate::{fmt, growth, lang, relocate, win};
+use crate::{fmt, growth, lang, relocate, update, win};
 use eframe::egui::{self, pos2, vec2, Color32, Key, Rect, Stroke, Ui, ViewportCommand};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering::Relaxed;
@@ -144,6 +145,9 @@ pub enum Action {
     Kill(Box<AppLoad>),
     Uninstall(Box<Program>),
     Leftovers(Box<Program>, Vec<Leftover>),
+    Update(Box<update::Release>),
+    /// Buka sebuah halaman web.
+    Visit(String),
 }
 
 pub struct Dialog {
@@ -185,6 +189,8 @@ enum Job {
     Carry { progress: Arc<clean::Progress>, rx: Receiver<Dialog>, from: String, to: String },
     /// Pekerjaan singkat yang hasilnya langsung berupa dialog.
     Other { title: &'static str, rx: Receiver<Dialog> },
+    /// Mengunduh dan memasang SalDisk versi baru.
+    Update { progress: Arc<update::Progress>, rx: Receiver<Result<(), String>>, version: String },
 }
 
 pub struct App {
@@ -246,6 +252,7 @@ pub struct App {
     zoom: Option<(pages::Zoom, Instant)>,
     /// True selama dialog tampil, dan kapan dialog terakhir dibuka atau ditutup.
     veil: (bool, Instant),
+    pub updater: updating::Updater,
 }
 
 impl App {
@@ -253,7 +260,7 @@ impl App {
         let dir = log_path.rsplit_once('\\').map_or(String::new(), |d| d.0.to_string());
         App {
             growth: growth::State::load(&dir),
-            settings: Settings { lang: if lang::en() { lang::Lang::En } else { lang::Lang::Id }, look: Theme::Light, welcomed: true, folders: vec![] },
+            settings: Settings { lang: if lang::en() { lang::Lang::En } else { lang::Lang::Id }, look: Theme::Light, welcomed: true, folders: vec![], updates: false },
             window: 0,
             previews: Default::default(),
             elsewhere: vec![],
@@ -295,6 +302,7 @@ impl App {
             seen: 0.0,
             zoom: None,
             veil: (false, Instant::now() - Duration::from_secs(1)),
+            updater: updating::Updater { relaunch: false, ..updating::Updater::new(false) },
         }
     }
 
@@ -322,6 +330,11 @@ impl App {
         app.intro = (!settings.welcomed).then_some(0);
         app.splash = app.animate.then(Instant::now);
         app.settings = settings;
+        app.updater = updating::Updater::new(win::packaged());
+        if !win::packaged() {
+            let exe = app.updater.target.clone();
+            std::thread::spawn(move || update::tidy(&exe));
+        }
         // Bereskan pemindahan program yang terputus. Bisa lama, jadi di latar belakang.
         std::thread::spawn(move || relocate::recover(&dir));
         Some(app)
@@ -329,6 +342,9 @@ impl App {
 
     pub fn setup(&mut self, ctx: &egui::Context) -> bool {
         self.apply_look(ctx);
+        if self.live && self.settings.updates {
+            self.check_updates(ctx);
+        }
         if self.splash.is_some() {
             self.splash = Some(Instant::now());
         }
@@ -393,7 +409,10 @@ impl App {
         let progress = Arc::new(scan::Progress::default());
         let (tx, rx) = channel();
         let (c, p, ctx) = (self.c.clone(), progress.clone(), ctx.clone());
+        // Saat diuji, bahasa berlaku per thread; tulisan kemajuan pindaian ikut bahasa yang dipilih.
+        let language = if lang::en() { lang::Lang::En } else { lang::Lang::Id };
         std::thread::spawn(move || {
+            lang::set(language);
             let _ = tx.send(scan::run(&c, &roots, &p));
             ctx.request_repaint();
         });
@@ -454,6 +473,7 @@ impl App {
         match &self.job {
             Some(Job::Scan { progress, .. }) => progress.cancel.store(true, Relaxed),
             Some(Job::Clean { progress, .. } | Job::Carry { progress, .. }) => progress.cancel.store(true, Relaxed),
+            Some(Job::Update { progress, .. }) => progress.cancel.store(true, Relaxed),
             Some(Job::Other { .. }) | None => {}
         }
     }
@@ -522,6 +542,18 @@ impl App {
                     if self.closing {
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     }
+                }
+            },
+            Some(Job::Update { rx, progress, version }) => match rx.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.job = None;
+                    self.dialog = Some(crashed(t!("Pembaruan", "The update")));
+                }
+                Ok(done) => {
+                    let (cancelled, version) = (progress.cancel.load(Relaxed), version.clone());
+                    self.job = None;
+                    self.finish_update(ctx, done, version, cancelled);
                 }
             },
             None => {}
@@ -805,6 +837,12 @@ impl App {
                 }
             }
             Some(Action::Elevate) => self.reopen_as_admin(ctx),
+            Some(Action::Update(r)) => self.start_update(ctx, *r),
+            Some(Action::Visit(url)) => {
+                if self.live {
+                    win::launch(&url, "", false);
+                }
+            }
             Some(Action::Flip(it)) => self.flip(&it),
             Some(Action::Close(a)) => self.close_app(*a),
             Some(Action::Kill(a)) => self.kill_app(&a),
@@ -835,6 +873,7 @@ impl App {
         self.poll(ctx);
         self.poll_perf(ctx);
         self.poll_picking();
+        self.poll_updates();
         if ctx.input(|i| i.viewport().close_requested()) {
             if let Some(Job::Clean { .. } | Job::Carry { .. }) = self.job {
                 // Biarkan penghapusan berhenti rapi, jangan diputus di tengah.
@@ -957,7 +996,8 @@ impl App {
         // Tinggi menu mengikuti jendela, dengan menyisakan tempat untuk drive, tombol pindai, dan tautan administrator.
         let card = 46.0;
         let drives = self.drives.len().clamp(1, 2) as f32 * card;
-        let room = full.bottom() - 102.0 - 12.0 - drives - r.top() - 46.0;
+        let news = if self.updater.found().is_some() { 62.0 } else { 0.0 };
+        let room = full.bottom() - 102.0 - 12.0 - drives - news - r.top() - 46.0;
         let height = (room / nav.len() as f32).clamp(29.0, 40.0);
         let mut go = None;
         // Latar menu yang dipilih digambar di bawah tulisan dan bergeser ke pilihan baru.
@@ -1013,9 +1053,15 @@ impl App {
             self.start_scan(ui.ctx());
         }
 
-        let room = (scan.top() - 12.0 - r.top()).max(card);
+        let mut scan_top = scan.top();
+        if self.updater.found().is_some() {
+            let news = Rect::from_min_max(pos2(r.left(), scan.top() - 12.0 - 54.0), pos2(r.right(), scan.top() - 12.0));
+            self.update_card(ui, news);
+            scan_top = news.top();
+        }
+        let room = (scan_top - 12.0 - r.top()).max(card);
         let height = (self.drives.len() as f32 * card).min(room);
-        let list = Rect::from_min_max(pos2(r.left(), scan.top() - 12.0 - height), pos2(r.right(), scan.top() - 12.0));
+        let list = Rect::from_min_max(pos2(r.left(), scan_top - 12.0 - height), pos2(r.right(), scan_top - 12.0));
         let busy = self.busy();
         ui.scope_builder(egui::UiBuilder::new().max_rect(list).id_salt("drive"), |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
@@ -1086,6 +1132,8 @@ impl App {
                     Some(Action::Carry(_)) => icon::UNDO,
                     Some(Action::Reveal(_)) => icon::CHECK,
                     Some(Action::Elevate) => icon::ADMIN,
+                    Some(Action::Update(_)) => icon::DOWNLOAD,
+                    Some(Action::Visit(_)) => icon::WARNING,
                     Some(Action::Flip(_)) => icon::POWER,
                     Some(Action::Close(_) | Action::Kill(_)) => icon::CLOSE,
                     None if d.color == pal().coral => icon::WARNING,

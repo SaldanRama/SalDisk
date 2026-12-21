@@ -18,6 +18,7 @@ mod sys;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod update;
 mod win;
 
 use eframe::egui::{IconData, ViewportBuilder};
@@ -51,6 +52,9 @@ fn main() {
             }
             if std::env::args().any(|a| a == ui::OPEN_STARTUP) {
                 app.visit(ui::Page::Startup, &cc.egui_ctx);
+            }
+            if std::env::args().any(|a| a == update::DONE) {
+                app.updated();
             }
             if let Ok(RawWindowHandle::Win32(h)) = cc.window_handle().map(|h| h.as_raw()) {
                 app.window = h.hwnd.get();

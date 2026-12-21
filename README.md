@@ -25,6 +25,12 @@ Foto, video, dan banyak dokumen punya pratinjau di panel kanan; klik untuk mempe
 
 Bahasa, tema, dan perkenalan singkat tentang keempat status ada di **Pengaturan** (ikon gerigi).
 
+## Pembaruan
+
+Saat dibuka, SalDisk memeriksa halaman Releases di GitHub. Bila ada versi baru, tombol **Update** muncul di menu kiri. SalDisk lalu mengunduh `SalDisk.exe` dari rilis itu dan memakainya hanya bila SHA-256 (dari `SHA256SUMS.txt` rilis yang sama) dan nomor versinya cocok. Setelah itu SalDisk menggantikan file lamanya dan membuka ulang dirinya. Pengaturan dan riwayat tetap ada.
+
+Pemeriksaan otomatis bisa dimatikan di Pengaturan; **Periksa sekarang** tetap tersedia. Bila folder tempat `SalDisk.exe` disimpan tidak bisa diubah (misalnya `Program Files`), SalDisk menawarkan membuka halaman GitHub untuk mengunduh manual. Versi Microsoft Store tidak memeriksa GitHub karena diperbarui oleh Store.
+
 ## Apa yang bertambah?
 
 Setiap pindaian mencatat ukuran folder 20 MB ke atas. Mulai pindaian kedua, halaman ini menunjukkan folder mana yang membesar atau mengecil dan file besar mana yang baru. Klik titik di grafik untuk memilih pembandingnya. Maksimal 14 catatan disimpan; hapus lewat Pengaturan.
@@ -76,7 +82,7 @@ Status "Mungkin tak terpakai" adalah dugaan dari jenis, umur, dan isi file. Peri
 
 ## Privasi
 
-SalDisk tidak memakai internet, tidak punya iklan, dan tidak mengirim data apa pun. Yang disimpan di komputer Anda hanya `%LOCALAPPDATA%\SalDisk`: riwayat, catatan ukuran folder, pengaturan, dan daftar layanan yang Anda matikan. Selengkapnya di [PRIVASI.md](PRIVASI.md).
+SalDisk hanya memakai internet untuk memeriksa dan mengunduh pembaruan dari GitHub, dan itu bisa dimatikan. Selain itu SalDisk bekerja tanpa internet, tidak punya iklan, dan tidak mengirim data apa pun tentang komputer atau file Anda. Yang disimpan di komputer Anda hanya `%LOCALAPPDATA%\SalDisk`: riwayat, catatan ukuran folder, pengaturan, dan daftar layanan yang Anda matikan. Selengkapnya di [PRIVASI.md](PRIVASI.md).
 
 ## Menghapus SalDisk
 
@@ -101,7 +107,7 @@ Untuk memeriksa aturan pada disk asli tanpa menghapus apa pun:
 cargo test --release disk_asli -- --ignored --nocapture
 ```
 
-Uji `performa_asli` membaca data halaman Performa dengan cara yang sama. `program_asli` menampilkan program mana yang bisa dipindah. `jadwal_windows` membuat lalu menghapus satu tugas uji di Task Scheduler.
+Uji `performa_asli` membaca data halaman Performa dengan cara yang sama. `program_asli` menampilkan program mana yang bisa dipindah. `jadwal_windows` membuat lalu menghapus satu tugas uji di Task Scheduler. `pembaruan_dari_github` mengunduh rilis asli dari GitHub ke folder sementara dan memeriksanya.
 
 | Berkas | Isi |
 |---|---|
@@ -116,6 +122,7 @@ Uji `performa_asli` membaca data halaman Performa dengan cara yang sama. `progra
 | `src/programs.rs` | Program terpasang, uninstaller, dan folder sisa |
 | `src/health.rs` | Penilaian kesehatan |
 | `src/schedule.rs` | Pembersihan terjadwal |
+| `src/update.rs` | Pemeriksaan dan pemasangan pembaruan dari GitHub |
 | `src/win.rs`, `src/sys.rs` | Semua pemanggilan Windows API |
 | `src/ui/` | Tampilan |
 | `paket-store/` | Bahan dan panduan untuk Microsoft Store |

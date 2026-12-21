@@ -1196,3 +1196,49 @@ fn bahasa_inggris_dan_pindah_dari_layar() {
     drop_key(6);
     assert!(bad.is_empty(), "belum diterjemahkan: {bad:#?}");
 }
+
+/// Kartu Update muncul di menu samping, dialognya bisa ditutup, dan saklarnya tersimpan.
+#[test]
+fn tombol_update() {
+    use crate::ui::updating::Status;
+    use crate::update::Release;
+    let f = Fake::new();
+    let drive = Drive { root: f.root.clone(), label: "Uji".into(), total: 1 << 40, free: 1 << 39, on: true };
+    let mut app = App::new(f.env.clone(), f.path(r"atur\log.txt"), vec![drive], fake_hives::<7>(&f));
+    app.animate = false;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    app.setup(&ctx);
+    let mut r = Robot { app, ctx, nodes: vec![], next: Duration::ZERO, drawn: vec![] };
+    r.frame(vec![]);
+    assert!(r.node("Update").is_none(), "tanpa versi baru tidak ada tombol");
+    let rel = Release { version: [9, 9, 9], page: crate::update::PAGE.into(), exe: String::new(), size: 4 << 20, sums: String::new(), changes: vec!["Tombol Update".into()] };
+    r.app.updater.status = Status::Found(rel);
+    r.frame(vec![]);
+    r.frame(vec![]);
+    assert!(r.words().iter().any(|w| w == "9.9.9"));
+    r.click("Update");
+    let title = r.app.dialog.as_ref().map(|d| d.title.clone());
+    assert_eq!(title.as_deref(), Some("Perbarui ke versi 9.9.9?"));
+    assert!(r.app.dialog.as_ref().unwrap().body.contains("Tombol Update"));
+    r.click("Nanti");
+    assert!(r.app.dialog.is_none() && !r.app.busy());
+
+    r.click("Pengaturan");
+    r.frame(vec![]);
+    assert!(r.words().iter().any(|w| w == "Versi 9.9.9 tersedia."));
+    assert!(!r.app.settings.updates);
+    r.click("Periksa pembaruan saat dibuka");
+    assert!(r.app.settings.updates);
+    assert!(crate::settings::Settings::load(&f.path("atur")).updates);
+    r.app.updated();
+    r.frame(vec![]);
+    r.frame(vec![]);
+    assert!(r.words().iter().any(|w| w == &format!("SalDisk sudah versi {}", env!("CARGO_PKG_VERSION"))));
+    r.click("Selesai");
+    assert!(r.app.dialog.is_none());
+    r.app.updater.status = Status::Store;
+    r.frame(vec![]);
+    assert!(r.node("Periksa pembaruan saat dibuka").is_none() && r.node("Periksa sekarang").is_none(), "versi Store tidak memperbarui sendiri");
+    drop_key(7);
+}

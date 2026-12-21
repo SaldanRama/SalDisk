@@ -833,3 +833,110 @@ pub fn write_access(path: &str, sddl: &str, alone: bool) -> bool {
         ok
     }
 }
+
+/// True bila SalDisk berjalan sebagai paket, misalnya versi Microsoft Store.
+pub fn packaged() -> bool {
+    package(GetCurrentPackageFamilyName).is_some()
+}
+
+/// Versi file (mayor, minor, patch) yang tertulis di dalam sebuah .exe.
+pub fn file_version(path: &str) -> Option<[u32; 3]> {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+    let name = wide(path);
+    unsafe {
+        let n = GetFileVersionInfoSizeW(name.as_ptr(), null_mut());
+        if n == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; n as usize];
+        if GetFileVersionInfoW(name.as_ptr(), 0, n, data.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let (mut info, mut len) = (null_mut(), 0u32);
+        if VerQueryValueW(data.as_ptr().cast(), wide("\\").as_ptr(), &mut info, &mut len) == 0 || (len as usize) < size_of::<VS_FIXEDFILEINFO>() {
+            return None;
+        }
+        let f = &*(info as *const VS_FIXEDFILEINFO);
+        Some([f.dwFileVersionMS >> 16, f.dwFileVersionMS & 0xFFFF, f.dwFileVersionLS >> 16])
+    }
+}
+
+/// Kenapa sebuah unduhan gagal.
+#[derive(Debug, PartialEq)]
+pub enum Net {
+    /// Tidak tersambung ke server sama sekali.
+    Offline,
+    /// Server menjawab dengan kode selain 200.
+    Status(u32),
+    /// Sambungan putus di tengah, atau isinya melebihi batas.
+    Broken,
+    Cancelled,
+}
+
+/// Ambil satu alamat https lewat WinHTTP milik Windows, yang memakai proxy dan sertifikat sistem.
+/// `step` menerima jumlah byte yang sudah diterima; bila ia mengembalikan false, unduhan dihentikan.
+pub fn http_get(url: &str, headers: &str, limit: usize, mut step: impl FnMut(u64) -> bool) -> Result<Vec<u8>, Net> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Networking::WinHttp::*;
+    struct H(*mut c_void);
+    impl Drop for H {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { WinHttpCloseHandle(self.0) };
+            }
+        }
+    }
+    let Some((host, path)) = url.strip_prefix("https://").and_then(|r| r.split_once('/')) else { return Err(Net::Offline) };
+    let agent = wide(&format!("SalDisk/{}", env!("CARGO_PKG_VERSION")));
+    unsafe {
+        let session = H(WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0));
+        if session.0.is_null() {
+            return Err(Net::Offline);
+        }
+        WinHttpSetTimeouts(session.0, 15_000, 15_000, 15_000, 30_000);
+        let connect = H(WinHttpConnect(session.0, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0));
+        if connect.0.is_null() {
+            return Err(Net::Offline);
+        }
+        let request = H(WinHttpOpenRequest(connect.0, wide("GET").as_ptr(), wide(&format!("/{path}")).as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE));
+        if request.0.is_null() {
+            return Err(Net::Offline);
+        }
+        let extra = wide(headers);
+        let sent = WinHttpSendRequest(request.0, if headers.is_empty() { null() } else { extra.as_ptr() }, (extra.len() - 1) as u32, null(), 0, 0, 0);
+        if sent == 0 || WinHttpReceiveResponse(request.0, null_mut()) == 0 {
+            return Err(Net::Offline);
+        }
+        let (mut status, mut len) = (0u32, 4u32);
+        let asked = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
+        if WinHttpQueryHeaders(request.0, asked, null(), (&mut status as *mut u32).cast(), &mut len, null_mut()) == 0 {
+            return Err(Net::Broken);
+        }
+        if status != 200 {
+            return Err(Net::Status(status));
+        }
+        let mut body = Vec::new();
+        loop {
+            let mut ready = 0u32;
+            if WinHttpQueryDataAvailable(request.0, &mut ready) == 0 {
+                return Err(Net::Broken);
+            }
+            if ready == 0 {
+                return Ok(body);
+            }
+            let at = body.len();
+            if at + ready as usize > limit {
+                return Err(Net::Broken);
+            }
+            body.resize(at + ready as usize, 0);
+            let mut got = 0u32;
+            if WinHttpReadData(request.0, body[at..].as_mut_ptr().cast(), ready, &mut got) == 0 {
+                return Err(Net::Broken);
+            }
+            body.truncate(at + got as usize);
+            if !step(body.len() as u64) {
+                return Err(Net::Cancelled);
+            }
+        }
+    }
+}

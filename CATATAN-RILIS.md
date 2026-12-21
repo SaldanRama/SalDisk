@@ -31,18 +31,16 @@ Anda tidak perlu mematikan antivirus. Bila antivirus memblokirnya, jangan dipaks
 
 ## Yang berubah
 
-- **Apa yang bertambah?** Bandingkan dua pindaian untuk melihat folder mana yang membengkak
-- **Pindah ke drive lain** untuk file besar, ke folder yang Anda pilih, dan untuk program tanpa mengubah alamatnya. Program bisa dikembalikan kapan saja
-- **Pratinjau** foto, video, dan dokumen
-- **Bahasa Inggris**, mengikuti bahasa Windows dan bisa diganti di Pengaturan
-- **Tema gelap**, mengikuti Windows atau dipilih sendiri
-- Perkenalan singkat tentang arti keempat status
-- Layar pembuka dan animasi pindai baru
+- **Tombol Update**: SalDisk memeriksa GitHub saat dibuka. Bila ada versi baru, tombol **Update** muncul di menu kiri, lalu SalDisk mengunduh, memeriksa, dan membuka ulang dirinya sendiri
+- Pemeriksaan otomatis bisa dimatikan di Pengaturan, dan bisa dijalankan kapan saja lewat **Periksa sekarang**
+- Versi baru hanya dipakai bila SHA-256 dan nomor versinya cocok dengan rilis ini. Bila gagal, SalDisk yang lama tidak diubah
+
+Pemakai 3.3.0 atau lebih lama perlu mengunduh versi ini sekali secara manual. Pembaruan berikutnya cukup lewat tombol Update.
 
 ## Yang perlu diketahui
 
 - File di kelompok **Aman dihapus** dihapus permanen setelah Anda setujui. File pribadi hanya dipindahkan ke Recycle Bin.
 - Setelah memindahkan program, buka programnya sekali untuk memastikan semuanya berjalan. Jangan lepas drive tujuannya.
 - Status "Mungkin tak terpakai" adalah dugaan. Periksa dulu sebelum menyetujuinya.
-- SalDisk tidak memakai internet dan tidak mengirim data apa pun.
+- SalDisk hanya memakai internet untuk memeriksa dan mengunduh pembaruan dari GitHub, dan tidak mengirim data apa pun tentang komputer atau file Anda.
 - Kode sumbernya terbuka dengan lisensi MIT.

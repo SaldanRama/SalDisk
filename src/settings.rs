@@ -19,13 +19,15 @@ pub struct Settings {
     pub welcomed: bool,
     /// Folder tujuan yang terakhir dipilih untuk memindahkan file, satu untuk tiap drive.
     pub folders: Vec<String>,
+    /// Periksa pembaruan di GitHub setiap kali SalDisk dibuka.
+    pub updates: bool,
 }
 
 const FILE: &str = "pengaturan.txt";
 
 impl Settings {
     pub fn load(dir: &str) -> Settings {
-        let mut s = Settings { lang: Lang::Id, look: Theme::System, welcomed: false, folders: vec![] };
+        let mut s = Settings { lang: Lang::Id, look: Theme::System, welcomed: false, folders: vec![], updates: true };
         let Ok(text) = std::fs::read_to_string(format!(r"{dir}\{FILE}")) else {
             // Versi sebelum 3.3 hanya berbahasa Indonesia; pemakai lamanya tidak dialihkan diam-diam.
             let used = ["riwayat-hapus.txt", "jadwal.txt"].iter().any(|f| win::exists(&format!(r"{dir}\{f}")));
@@ -41,6 +43,7 @@ impl Settings {
                 Some(("tema", "gelap")) => s.look = Theme::Dark,
                 Some(("tujuan", v)) => s.folders.push(v.into()),
                 Some(("perkenalan", v)) => s.welcomed = v == "selesai",
+                Some(("pembaruan", v)) => s.updates = v != "manual",
                 _ => {}
             }
         }
@@ -55,7 +58,8 @@ impl Settings {
             Theme::Dark => "gelap",
         };
         let seen = if self.welcomed { "selesai" } else { "belum" };
-        let mut text = format!("bahasa={lang}\ntema={look}\nperkenalan={seen}\n");
+        let check = if self.updates { "otomatis" } else { "manual" };
+        let mut text = format!("bahasa={lang}\ntema={look}\nperkenalan={seen}\npembaruan={check}\n");
         for f in &self.folders {
             text += &format!("tujuan={f}\n");
         }
@@ -74,11 +78,12 @@ impl Settings {
 #[test]
 fn pengaturan_tersimpan() {
     let dir = format!(r"{}\saldisk-atur-{}", std::env::temp_dir().to_string_lossy().trim_end_matches('\\'), std::process::id());
-    let s = Settings { lang: Lang::En, look: Theme::Dark, welcomed: true, folders: vec![r"D:\Arsip = lama".into(), "E:\\".into()] };
+    let s = Settings { lang: Lang::En, look: Theme::Dark, welcomed: true, folders: vec![r"D:\Arsip = lama".into(), "E:\\".into()], updates: false };
     assert!(s.save(&dir) && Settings::load(&dir) == s);
     std::fs::remove_file(format!(r"{dir}\{FILE}")).unwrap();
     std::fs::write(format!(r"{dir}\jadwal.txt"), "menyala=ya").unwrap();
     let old = Settings::load(&dir);
     assert_eq!((old.lang, old.welcomed), (Lang::Id, false), "pemakai lama tetap berbahasa Indonesia");
+    assert!(old.updates, "pemeriksaan pembaruan menyala bila belum pernah diatur");
     std::fs::remove_dir_all(dir).unwrap();
 }

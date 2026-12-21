@@ -95,6 +95,13 @@ impl App {
                 let title = if recycle { t!("Memindahkan ke Recycle Bin", "Moving to the Recycle Bin") } else { t!("Membersihkan", "Cleaning up") };
                 (title, done as f32 / total.max(1) as f32, counts, String::new(), if recycle { pal().amber } else { pal().mint })
             }
+            Some(Job::Update { progress, version, .. }) => {
+                let (done, total) = (progress.done.load(Relaxed), progress.total.load(Relaxed));
+                let counts = f!("{} dari {}", "{} of {}", fmt::size(done), fmt::size(total));
+                looks.extend(stage::looks(0));
+                let at = f!("SalDisk {version} dari GitHub", "SalDisk {version} from GitHub");
+                (t!("Mengunduh pembaruan", "Downloading the update"), done as f32 / total.max(1) as f32, counts, at, pal().mint)
+            }
             Some(Job::Other { title, .. }) => {
                 let p = ui.painter();
                 let turn = self.started.elapsed().as_secs_f32() * 0.6;
